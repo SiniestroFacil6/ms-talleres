@@ -1,10 +1,10 @@
-package cl.duoc.siniestrofacil.ms_denuncias;
+package cl.duoc.siniestrofacil.ms_talleres;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 
 @SpringBootTest
-class MsDenunciasApplicationTests {
+class MsTalleresApplicationTests {
 
 	@Test
 	void contextLoads() {
