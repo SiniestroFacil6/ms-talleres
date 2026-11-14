@@ -1,4 +1,4 @@
-﻿name: Pipeline CI/CD - ms-denuncias (Java 21)
+﻿name: Pipeline CI/CD - ms-talleres (Java 21)
 
 on:
   push:
@@ -14,9 +14,9 @@ jobs:
         image: mysql:8.0
         env:
           MYSQL_ROOT_PASSWORD: root
-          MYSQL_DATABASE: db_denuncias
+          MYSQL_DATABASE: db_talleres
         ports:
-          - 3307:3306
+          - 3306:3306
         options: >-
           --health-cmd="mysqladmin ping -proot"
           --health-interval=10s
@@ -31,17 +31,17 @@ jobs:
         uses: actions/setup-java@v5
         with:
           distribution: 'corretto'
-          java-version: '21's
+          java-version: '21'
           cache: 'maven'
 
       - name: Ejecutar pruebas unitarias (JUnit)
-        run: mvn test
+        run: mvn -B test
 
       - name: Empaquetar aplicacion (.jar)
-        run: mvn package -DskipTests
+        run: mvn -B package -DskipTests
 
       - name: Guardar artefacto compilado en GitHub
         uses: actions/upload-artifact@v4
         with:
-          name: microservicio-jar
+          name: ms-talleres-jar
           path: target/*.jar
