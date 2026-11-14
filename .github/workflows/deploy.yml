@@ -36,6 +36,10 @@ jobs:
 
       - name: Ejecutar pruebas unitarias (JUnit)
         run: mvn -B test
+        env:
+          SPRING_DATASOURCE_URL: jdbc:mysql://localhost:3306/db_talleres?createDatabaseIfNotExist=true&serverTimezone=UTC
+          SPRING_DATASOURCE_USERNAME: root
+          SPRING_DATASOURCE_PASSWORD: root
 
       - name: Empaquetar aplicacion (.jar)
         run: mvn -B package -DskipTests
