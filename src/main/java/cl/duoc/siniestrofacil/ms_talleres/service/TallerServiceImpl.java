@@ -120,10 +120,29 @@ public class TallerServiceImpl implements TallerService {
 
     private String validarRut(TallerRequest request) {
         String digitoVerificador = request.digitoVerificador().toUpperCase();
-        if (!(request.rut() + "-" + digitoVerificador).matches("\\d{7,8}-[0-9Kk]")) {
+        if (!(request.rut() + "-" + digitoVerificador).matches("\\d{7,8}-[0-9K]")) {
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, "El formato del RUT no es válido");
         }
+        String esperado = calcularDigitoVerificador(request.rut());
+        if (!esperado.equals(digitoVerificador)) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT,
+                    "El dígito verificador " + digitoVerificador + " no corresponde al RUT " + request.rut());
+        }
         return digitoVerificador;
+    }
+
+    private String calcularDigitoVerificador(int rut) {
+        int suma = 0;
+        int multiplicador = 2;
+        while (rut > 0) {
+            suma += (rut % 10) * multiplicador;
+            rut /= 10;
+            multiplicador = (multiplicador == 7) ? 2 : multiplicador + 1;
+        }
+        int resultado = 11 - (suma % 11);
+        if (resultado == 11) return "0";
+        if (resultado == 10) return "K";
+        return String.valueOf(resultado);
     }
 
     private Taller buscar(Long id) {
