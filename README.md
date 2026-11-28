@@ -182,7 +182,7 @@ En ambos casos se cargan 3 talleres de ejemplo cuando la base está vacía.
 | ms-usuarios | 8082 | Registro y login. Emite el JWT (`JWT_SECRET`) |
 | ms-denuncias | 8081 | Registra la denuncia y valida el JWT. **Productor** del mensaje `DENUNCIA_REGISTRADA` en SQS |
 | ms-talleres | 8083 | Talleres y asignaciones. Su Lambda `asignarTaller` es el **consumidor** de la cola |
-| ms-polizas | 8084 | Pólizas y asegurados |
+| ms-polizas | 8084 | Pólizas, asegurados y vigencia. Tiene su propio pipeline y se despliega como Lambda + API Gateway (`ms-polizas-dev`) |
 
 **Contrato del mensaje** que ms-denuncias debe publicar en `siniestrofacil-asignaciones-<stage>`:
 
