@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -47,7 +48,7 @@ class AsignacionServiceImplTest {
         Taller santiago = taller(1L, "Santiago", 5);
         Taller maipu = taller(2L, "Maipú", 10);
         when(tallerRepository.findByDisponibleTrue()).thenReturn(List.of(maipu, santiago));
-        when(asignacionRepository.save(any(Asignacion.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(asignacionRepository.saveAndFlush(any(Asignacion.class))).thenAnswer(inv -> inv.getArgument(0));
 
         AsignacionResponse response = asignacionService.asignar(request("Santiago", null));
 
@@ -62,7 +63,7 @@ class AsignacionServiceImplTest {
         Taller chico = taller(1L, "Santiago", 2);
         Taller grande = taller(2L, "Maipú", 10);
         when(tallerRepository.findByDisponibleTrue()).thenReturn(List.of(chico, grande));
-        when(asignacionRepository.save(any(Asignacion.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(asignacionRepository.saveAndFlush(any(Asignacion.class))).thenAnswer(inv -> inv.getArgument(0));
 
         assertThat(asignacionService.asignar(request(null, null)).tallerId()).isEqualTo(2L);
     }
@@ -78,7 +79,7 @@ class AsignacionServiceImplTest {
                 .isInstanceOf(ResponseStatusException.class)
                 .hasFieldOrPropertyWithValue("statusCode", HttpStatus.UNPROCESSABLE_CONTENT)
                 .hasMessageContaining("No hay talleres disponibles");
-        verify(asignacionRepository, never()).save(any());
+        verify(asignacionRepository, never()).saveAndFlush(any());
     }
 
     @Test
@@ -100,6 +101,29 @@ class AsignacionServiceImplTest {
         assertThatThrownBy(() -> asignacionService.asignar(request(null, null)))
                 .isInstanceOf(ResponseStatusException.class)
                 .hasFieldOrPropertyWithValue("statusCode", HttpStatus.CONFLICT);
+    }
+
+    @Test
+    void asignar_carreraConOtraPeticionDelMismoFolio_lanza409() {
+        // Dos mensajes SQS duplicados procesados a la vez: ambos pasan la validacion previa,
+        // pero la restriccion UNIQUE de folio_activo rechaza el segundo INSERT
+        when(tallerRepository.findByDisponibleTrue()).thenReturn(List.of(taller(1L, "Santiago", 5)));
+        when(asignacionRepository.saveAndFlush(any(Asignacion.class)))
+                .thenThrow(new DataIntegrityViolationException("Duplicate entry for key folio_activo"));
+
+        assertThatThrownBy(() -> asignacionService.asignar(request(null, null)))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasFieldOrPropertyWithValue("statusCode", HttpStatus.CONFLICT);
+    }
+
+    @Test
+    void cancelar_liberaElFolioParaUnaNuevaAsignacion() {
+        Asignacion asignacion = asignacion(EstadoAsignacion.ASIGNADA);
+        assertThat(asignacion.getFolioActivo()).isEqualTo("A1B2C3D4");
+
+        asignacion.setEstado(EstadoAsignacion.CANCELADA);
+
+        assertThat(asignacion.getFolioActivo()).isNull();
     }
 
     @Test

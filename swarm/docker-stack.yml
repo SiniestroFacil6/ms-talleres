@@ -1,0 +1,239 @@
+# ============================================================
+# SiniestroFacil - despliegue distribuido en Docker Swarm
+#
+#   bash scripts/04-desplegar-stack.sh      (crea el secret y ejecuta docker stack deploy)
+#
+# Diferencias con docker-compose.yml (entorno local):
+#   - Usa imagenes ya publicadas en un registro (Swarm no construye imagenes):
+#     por defecto el registro local del cluster 127.0.0.1:5000 (scripts/02 y 03).
+#   - Seccion deploy: replicas, politica de reinicio, actualizacion sin caida (rolling update)
+#     guiada por healthchecks, rollback automatico, limites de CPU/RAM y ubicacion en los nodos.
+#   - API Gateway (nginx) como UNICO punto de entrada publicado (puerto 8000). Los microservicios
+#     no publican puertos: solo se alcanzan por la red overlay interna "backend".
+#   - La clave de MySQL es un Docker secret (cifrado en el Raft de los managers y montado
+#     en memoria en /run/secrets), no una variable de entorno en texto plano.
+# ============================================================
+
+x-mysql: &mysql
+  image: mysql:8.0
+  networks: [backend]
+  secrets: [db_password]
+  healthcheck:
+    test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+    interval: 10s
+    timeout: 5s
+    retries: 10
+  deploy:
+    replicas: 1
+    # Las bases de datos usan volumenes locales: se fijan al nodo manager
+    # para que los datos no "salten" de nodo si el contenedor se reinicia.
+    placement:
+      constraints: [node.role == manager]
+    restart_policy:
+      condition: any
+      delay: 5s
+    resources:
+      limits:
+        memory: 512M
+
+x-microservicio-deploy: &microservicio-deploy
+  restart_policy:
+    condition: on-failure
+    delay: 10s
+    max_attempts: 10
+    window: 60s
+  update_config:
+    parallelism: 1
+    delay: 15s
+    order: start-first        # primero levanta la replica nueva y espera a que este "healthy"
+    failure_action: rollback
+    monitor: 30s
+  rollback_config:
+    parallelism: 1
+    order: stop-first
+  placement:
+    # Reparte las replicas entre los nodos disponibles (alta disponibilidad)
+    preferences:
+      - spread: node.id
+  resources:
+    limits:
+      cpus: "0.50"
+      memory: 512M
+    reservations:
+      cpus: "0.10"
+      memory: 128M
+
+# Healthcheck generico para las imagenes sin actuator: el puerto HTTP acepta conexiones
+x-http-healthcheck: &http-healthcheck
+  interval: 15s
+  timeout: 5s
+  retries: 3
+  start_period: 60s
+
+x-microservicio-env: &microservicio-env
+  DB_PORT: "3306"
+  DB_USERNAME: root
+  # DB_PASSWORD se lee del Docker secret montado en /run/secrets/DB_PASSWORD:
+  # Spring Boot carga ese directorio como propiedades (configtree), sin cambios en el codigo.
+  SPRING_CONFIG_IMPORT: "optional:configtree:/run/secrets/"
+  JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=75"
+
+x-db-secret: &db-secret
+  - source: db_password
+    target: DB_PASSWORD
+
+services:
+  # ---------------- Bases de datos ----------------
+  mysql-denuncias:
+    <<: *mysql
+    environment:
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/db_password
+      MYSQL_DATABASE: db_denuncias
+    volumes:
+      - datos-denuncias:/var/lib/mysql
+
+  mysql-usuarios:
+    <<: *mysql
+    environment:
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/db_password
+      MYSQL_DATABASE: db_usuarios
+    volumes:
+      - datos-usuarios:/var/lib/mysql
+
+  mysql-talleres:
+    <<: *mysql
+    environment:
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/db_password
+      MYSQL_DATABASE: db_talleres
+    volumes:
+      - datos-talleres:/var/lib/mysql
+
+  mysql-polizas:
+    <<: *mysql
+    environment:
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/db_password
+      MYSQL_DATABASE: db_poliza
+    volumes:
+      - datos-polizas:/var/lib/mysql
+
+  # ---------------- Microservicios (sin puertos publicados) ----------------
+  ms-usuarios:
+    image: ${REGISTRY:-127.0.0.1:5000}/ms-usuarios:${TAG:-latest}
+    environment:
+      <<: *microservicio-env
+      DB_HOST: mysql-usuarios
+      JWT_SECRET: ${JWT_SECRET:-clave-secreta-de-prueba-para-desarrollo-2026}
+      SPRING_SQL_INIT_MODE: always
+    secrets: *db-secret
+    healthcheck:
+      <<: *http-healthcheck
+      test: ["CMD", "bash", "-c", "</dev/tcp/127.0.0.1/8082"]
+    networks: [backend]
+    deploy:
+      <<: *microservicio-deploy
+      replicas: 2
+
+  ms-denuncias:
+    image: ${REGISTRY:-127.0.0.1:5000}/ms-denuncias:${TAG:-latest}
+    environment:
+      <<: *microservicio-env
+      DB_HOST: mysql-denuncias
+      JWT_SECRET: ${JWT_SECRET:-clave-secreta-de-prueba-para-desarrollo-2026}
+    secrets: *db-secret
+    healthcheck:
+      <<: *http-healthcheck
+      test: ["CMD", "bash", "-c", "</dev/tcp/127.0.0.1/8081"]
+    networks: [backend]
+    deploy:
+      <<: *microservicio-deploy
+      replicas: 2
+
+  ms-talleres:
+    image: ${REGISTRY:-127.0.0.1:5000}/ms-talleres:${TAG:-latest}
+    # El HEALTHCHECK (GET /actuator/health) viene definido en su Dockerfile
+    environment:
+      <<: *microservicio-env
+      DB_HOST: mysql-talleres
+    secrets: *db-secret
+    networks: [backend]
+    deploy:
+      <<: *microservicio-deploy
+      replicas: 3
+
+  ms-polizas:
+    image: ${REGISTRY:-127.0.0.1:5000}/ms-polizas:${TAG:-latest}
+    environment:
+      <<: *microservicio-env
+      DB_HOST: mysql-polizas
+    secrets: *db-secret
+    healthcheck:
+      <<: *http-healthcheck
+      test: ["CMD", "bash", "-c", "</dev/tcp/127.0.0.1/8084"]
+    networks: [backend]
+    deploy:
+      <<: *microservicio-deploy
+      replicas: 2
+
+  # ---------------- API Gateway: unico punto de entrada ----------------
+  api-gateway:
+    image: nginx:1.27-alpine
+    configs:
+      - source: gateway-conf
+        target: /etc/nginx/nginx.conf
+    ports:
+      # Routing mesh: cualquier nodo del cluster responde en el puerto 8000
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8000/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    networks: [backend]
+    deploy:
+      replicas: 2
+      placement:
+        preferences:
+          - spread: node.id
+      update_config:
+        parallelism: 1
+        order: start-first
+        failure_action: rollback
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 64M
+
+  # ---------------- Monitoreo visual del cluster ----------------
+  visualizer:
+    image: dockersamples/visualizer:stable
+    ports:
+      - "8080:8080"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    deploy:
+      replicas: 1
+      placement:
+        constraints: [node.role == manager]
+
+networks:
+  backend:
+    driver: overlay
+    attachable: true
+
+secrets:
+  # Lo crea scripts/04-desplegar-stack.sh (docker secret create) antes del despliegue
+  db_password:
+    external: true
+    name: siniestrofacil_db_password
+
+configs:
+  # Los configs de Swarm son inmutables: al modificar nginx.conf se sube GATEWAY_CONF_VERSION
+  gateway-conf:
+    name: siniestrofacil_gateway_conf_v${GATEWAY_CONF_VERSION:-1}
+    file: ./gateway/nginx.conf
+
+volumes:
+  datos-denuncias:
+  datos-usuarios:
+  datos-talleres:
+  datos-polizas:

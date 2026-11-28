@@ -1,10 +1,20 @@
-# Archivos que no se envían al build de Docker
+# Archivos que no se envian al contexto de build de Docker
+# (contexto mas liviano = build mas rapido y sin archivos sensibles dentro de la imagen)
 target/
 postman/
+.git/
+.github/
 .idea/
 .vscode/
 *.iml
 *.log
-README.md
+*.md
 Dockerfile
 .dockerignore
+swarm/
+infra/
+serverless.yml
+.serverless/
+node_modules/
+.env
+.env.*

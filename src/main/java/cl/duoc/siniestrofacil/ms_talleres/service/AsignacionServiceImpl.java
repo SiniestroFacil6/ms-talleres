@@ -8,6 +8,7 @@ import cl.duoc.siniestrofacil.ms_talleres.model.EstadoAsignacion;
 import cl.duoc.siniestrofacil.ms_talleres.model.Taller;
 import cl.duoc.siniestrofacil.ms_talleres.repository.AsignacionRepository;
 import cl.duoc.siniestrofacil.ms_talleres.repository.TallerRepository;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -51,8 +52,15 @@ public class AsignacionServiceImpl implements AsignacionService {
                 LocalDateTime.now(),
                 EstadoAsignacion.ASIGNADA,
                 taller);
-        taller.getAsignaciones().add(asignacion);
-        return tallerMapper.toResponse(asignacionRepository.save(asignacion));
+        Asignacion guardada;
+        try {
+            // saveAndFlush fuerza el INSERT aqui, para traducir la violacion de la restriccion UNIQUE (folio_activo)
+            guardada = asignacionRepository.saveAndFlush(asignacion);
+        } catch (DataIntegrityViolationException e) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "La denuncia " + folio + " ya tiene un taller asignado");
+        }
+        taller.getAsignaciones().add(guardada);
+        return tallerMapper.toResponse(guardada);
     }
 
     @Override
