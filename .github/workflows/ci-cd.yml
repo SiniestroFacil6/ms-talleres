@@ -1,0 +1,295 @@
+# ============================================================
+# Pipeline CI/CD - ms-talleres (Java 21)
+#
+#  1. CI          : pruebas JUnit, empaquetado (.jar + .zip Lambda), lint del Dockerfile (hadolint),
+#                   build de la imagen, escaneo de vulnerabilidades (Trivy) y, en main, publicacion
+#                   de la imagen en GitHub Container Registry (ghcr.io) con el SHA del commit.
+#  2. Provision   : crea/actualiza la cola SQS y su DLQ, y la base de datos Amazon RDS (MySQL).
+#  3. Despliegue  : Serverless Framework despliega la Lambda "api" + API Gateway (API key + plan
+#                   de uso) y la Lambda consumidora "asignarTaller" conectada a la cola.
+#  4. Verificacion: prueba el API desplegado (sin API key -> 403, con API key -> 200), el flujo
+#                   asincrono cola -> Lambda -> ms-talleres y una rafaga de carga contra API Gateway.
+#
+# En Pull Requests solo se ejecuta la etapa 1. Las etapas 2-4 se ejecutan con push a main
+# o manualmente (Actions > Run workflow), por ejemplo despues de renovar las credenciales.
+#
+# Secrets del repositorio (Settings > Secrets and variables > Actions > Repository secrets):
+#   AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN  (AWS Academy > AWS Details)
+#   TALLERES_API_KEY      (texto de al menos 20 caracteres, es la API key del API Gateway)
+#   TALLERES_DB_PASSWORD  (opcional, minimo 8 caracteres: clave de RDS. Sin el, la Lambda usa H2 en memoria)
+# ============================================================
+name: Pipeline CI/CD - ms-talleres (Java 21)
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main, develop ]
+  workflow_dispatch:
+
+concurrency:
+  group: ms-talleres-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  STAGE: dev
+  AWS_REGION: us-east-1
+
+jobs:
+  ci-build-and-test:
+    name: 1. Integracion Continua (Test, Build & Docker)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write   # publicar la imagen en ghcr.io
+
+    steps:
+      - name: Descargar codigo del repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Java 21 (Amazon Corretto)
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'corretto'
+          java-version: '21'
+          cache: 'maven'
+
+      - name: Ejecutar pruebas unitarias (JUnit)
+        run: mvn -B test
+
+      - name: Empaquetar aplicacion (.jar y .zip para Lambda)
+        run: mvn -B package -Plambda -DskipTests
+
+      - name: Revisar buenas practicas del Dockerfile (hadolint)
+        run: docker run --rm -i hadolint/hadolint:v2.12.0 hadolint --failure-threshold error - < Dockerfile
+
+      - name: Construir imagen Docker
+        run: |
+          IMAGEN="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "IMAGEN=$IMAGEN" >> "$GITHUB_ENV"
+          docker build -t "$IMAGEN:${{ github.sha }}" -t "$IMAGEN:latest" .
+          docker image ls "$IMAGEN"
+
+      - name: Escanear vulnerabilidades de la imagen (Trivy)
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.58.1 image \
+            --severity HIGH,CRITICAL --ignore-unfixed --no-progress --exit-code 0 \
+            "$IMAGEN:${{ github.sha }}" | tee trivy.txt
+          {
+            echo "### Escaneo de vulnerabilidades (Trivy, HIGH/CRITICAL con parche disponible)"
+            echo '```'
+            grep -B2 "^Total:" trivy.txt || echo "Sin hallazgos"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publicar imagen en GitHub Container Registry
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push "$IMAGEN:${{ github.sha }}"
+          docker push "$IMAGEN:latest"
+          echo "### Imagen publicada: \`$IMAGEN:${{ github.sha }}\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Guardar artefactos compilados en GitHub
+        uses: actions/upload-artifact@v4
+        with:
+          name: ms-talleres-build
+          path: |
+            target/*.jar
+            target/*.zip
+          retention-days: 7
+
+  provision-cloud:
+    name: 2. Provision de servicios cloud (SQS + RDS)
+    needs: ci-build-and-test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      cola_url: ${{ steps.sqs.outputs.cola_url }}
+      db_modo: ${{ steps.rds.outputs.modo }}
+      db_url: ${{ steps.rds.outputs.db_url }}
+      db_username: ${{ steps.rds.outputs.db_username }}
+
+    steps:
+      - name: Descargar codigo del repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar credenciales temporales de AWS Academy
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Crear o actualizar cola SQS y DLQ
+        id: sqs
+        run: bash infra/aws/provisionar-sqs.sh "$STAGE"
+
+      - name: Crear o iniciar base de datos Amazon RDS (MySQL)
+        id: rds
+        env:
+          DB_PASSWORD: ${{ secrets.TALLERES_DB_PASSWORD }}
+        run: bash infra/aws/provisionar-rds.sh "$STAGE"
+
+  cd-deploy-aws:
+    name: 3. Despliegue Continuo a AWS (Lambda + API Gateway)
+    needs: provision-cloud
+    runs-on: ubuntu-latest
+    outputs:
+      endpoint: ${{ steps.endpoint.outputs.endpoint }}
+
+    steps:
+      - name: Descargar codigo del repositorio
+        uses: actions/checkout@v4
+
+      - name: Descargar artefactos generados en la etapa 1
+        uses: actions/download-artifact@v4
+        with:
+          name: ms-talleres-build
+          path: target/
+
+      - name: Verificar secret TALLERES_API_KEY
+        env:
+          TALLERES_API_KEY: ${{ secrets.TALLERES_API_KEY }}
+        run: |
+          if [ ${#TALLERES_API_KEY} -lt 20 ]; then
+            echo "::error::Falta el secret TALLERES_API_KEY o tiene menos de 20 caracteres"
+            exit 1
+          fi
+
+      - name: Configurar conexion a la base de datos (RDS o H2)
+        env:
+          DB_MODO: ${{ needs.provision-cloud.outputs.db_modo }}
+          DB_URL: ${{ needs.provision-cloud.outputs.db_url }}
+          DB_USERNAME: ${{ needs.provision-cloud.outputs.db_username }}
+          DB_PASSWORD: ${{ secrets.TALLERES_DB_PASSWORD }}
+        run: |
+          if [ "$DB_MODO" = "rds" ]; then
+            echo "::add-mask::$DB_PASSWORD"
+            {
+              echo "DB_URL=$DB_URL"
+              echo "DB_DRIVER=com.mysql.cj.jdbc.Driver"
+              echo "DB_USERNAME=$DB_USERNAME"
+              echo "DB_PASSWORD=$DB_PASSWORD"
+            } >> "$GITHUB_ENV"
+            echo "La Lambda usara Amazon RDS (MySQL)"
+          else
+            echo "La Lambda usara H2 en memoria (modo demo)"
+          fi
+
+      - name: Configurar Node.js (necesario para Serverless CLI)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20.x'
+
+      - name: Configurar credenciales temporales de AWS Academy
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Desplegar a AWS Cloud (Serverless Framework)
+        env:
+          TALLERES_API_KEY: ${{ secrets.TALLERES_API_KEY }}
+        run: npx --yes serverless@3.38.0 deploy --stage "$STAGE" --verbose
+
+      - name: Obtener URL del API Gateway
+        id: endpoint
+        run: |
+          ENDPOINT=$(aws cloudformation describe-stacks --stack-name "ms-talleres-$STAGE" \
+            --query "Stacks[0].Outputs[?OutputKey=='ServiceEndpoint'].OutputValue" --output text)
+          echo "endpoint=$ENDPOINT" >> "$GITHUB_OUTPUT"
+          {
+            echo "### ms-talleres desplegado"
+            echo "- API Gateway: \`$ENDPOINT\`"
+            echo "- Ejemplo: \`GET $ENDPOINT/api/v1/talleres\` con header \`x-api-key\`"
+            echo "- Commit: \`${{ github.sha }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  smoke-test:
+    name: 4. Verificacion en la nube (API Gateway + SQS + carga)
+    needs: [ provision-cloud, cd-deploy-aws ]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Configurar credenciales temporales de AWS Academy
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: API Gateway rechaza peticiones sin API key (403)
+        env:
+          ENDPOINT: ${{ needs.cd-deploy-aws.outputs.endpoint }}
+        run: |
+          CODIGO=$(curl -s -o /dev/null -w '%{http_code}' "$ENDPOINT/api/v1/talleres")
+          echo "Sin x-api-key -> HTTP $CODIGO"
+          test "$CODIGO" = "403"
+
+      - name: El microservicio responde con API key (200)
+        env:
+          ENDPOINT: ${{ needs.cd-deploy-aws.outputs.endpoint }}
+          TALLERES_API_KEY: ${{ secrets.TALLERES_API_KEY }}
+        run: |
+          # El primer llamado puede tardar por el arranque en frio de Spring Boot en Lambda
+          for intento in 1 2 3 4 5 6; do
+            CODIGO=$(curl -s -o respuesta.json -w '%{http_code}' -H "x-api-key: $TALLERES_API_KEY" \
+              "$ENDPOINT/api/v1/talleres")
+            echo "Intento $intento -> HTTP $CODIGO"
+            if [ "$CODIGO" = "200" ]; then cat respuesta.json; echo; exit 0; fi
+            sleep 10
+          done
+          exit 1
+
+      - name: Flujo asincrono - mensaje en SQS genera una asignacion
+        env:
+          ENDPOINT: ${{ needs.cd-deploy-aws.outputs.endpoint }}
+          COLA_URL: ${{ needs.provision-cloud.outputs.cola_url }}
+          TALLERES_API_KEY: ${{ secrets.TALLERES_API_KEY }}
+        run: |
+          FOLIO="CI$(date +%H%M%S)"
+          MENSAJE=$(jq -cn --arg folio "$FOLIO" '{tipo:"DENUNCIA_REGISTRADA", folio:$folio,
+            rutAsegurado:"19123456-7", patenteVehiculo:"ABCD12", descripcion:"Prueba automatica del pipeline"}')
+          aws sqs send-message --queue-url "$COLA_URL" --message-body "$MENSAJE"
+          echo "Mensaje enviado con folio $FOLIO, esperando a la Lambda asignarTaller..."
+          for intento in 1 2 3 4 5 6 7 8 9; do
+            sleep 10
+            RESPUESTA=$(curl -s -H "x-api-key: $TALLERES_API_KEY" "$ENDPOINT/api/v1/asignaciones?folioDenuncia=$FOLIO")
+            echo "Intento $intento -> $RESPUESTA"
+            if echo "$RESPUESTA" | grep -q "$FOLIO"; then
+              echo "### Flujo SQS -> Lambda -> ms-talleres OK (folio $FOLIO)" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          done
+          echo "::error::No se encontro la asignacion del folio $FOLIO. Revisar los logs de CloudWatch de ms-talleres-$STAGE-asignarTaller"
+          exit 1
+
+      - name: Rafaga de carga contra API Gateway (escalado de Lambda y throttling)
+        env:
+          ENDPOINT: ${{ needs.cd-deploy-aws.outputs.endpoint }}
+          TALLERES_API_KEY: ${{ secrets.TALLERES_API_KEY }}
+        run: |
+          # 100 peticiones con 10 en paralelo: Lambda crea mas contenedores segun la demanda y el
+          # plan de uso (10 req/s, rafaga 20) responde 429 a lo que excede el limite configurado.
+          seq 100 | xargs -P 10 -I{} curl -s -o /dev/null -w '%{http_code}\n' \
+            -H "x-api-key: $TALLERES_API_KEY" "$ENDPOINT/api/v1/talleres/disponibles" \
+            | sort | uniq -c | tee resultado.txt
+          {
+            echo "### Prueba de carga (100 peticiones, 10 concurrentes)"
+            echo '```'
+            cat resultado.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          # 200 = atendida, 429 = frenada por el plan de uso. Un 5xx suele ser un arranque en frio
+          # de un contenedor nuevo que supero los 29 s de API Gateway: se informa, no se bloquea el pipeline.
+          if grep -Eq ' 5[0-9]{2}$' resultado.txt; then
+            echo "::warning::Hubo respuestas 5xx durante la rafaga (probablemente arranques en frio de Lambda)"
+          fi
