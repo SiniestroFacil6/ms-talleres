@@ -12,6 +12,8 @@
 # (infra/aws/provisionar-sqs.sh e infra/aws/provisionar-rds.sh).
 # Variables de entorno requeridas al desplegar: TALLERES_API_KEY (minimo 20 caracteres),
 # POLIZAS_API_URL y POLIZAS_API_KEY (API Gateway de ms-polizas, para verificar la vigencia).
+# Opcionales: DENUNCIAS_API_URL y DENUNCIAS_API_KEY (API Gateway de ms-denuncias, para informarle
+# si la denuncia quedo ASIGNADA o RECHAZADA).
 # Opcionales (RDS): DB_URL, DB_DRIVER, DB_USERNAME, DB_PASSWORD.
 # ============================================================
 service: ms-talleres
@@ -78,11 +80,15 @@ functions:
 
   asignarTaller:
     handler: cl.duoc.siniestrofacil.ms_talleres.lambda.AsignacionSqsHandler::handleRequest
-    description: Consume DENUNCIA_REGISTRADA desde SQS y asigna un taller via la API de ms-talleres
+    description: Consume DENUNCIA_REGISTRADA desde SQS, asigna un taller via ms-talleres e informa el resultado a ms-denuncias
     memorySize: 512
     timeout: 30
     environment:
       TALLERES_API_KEY: ${env:TALLERES_API_KEY}
+      # ms-denuncias (su API Gateway): se le informa si la denuncia quedo ASIGNADA o RECHAZADA.
+      # Opcionales: sin ellas se asigna el taller pero no se actualiza el estado de la denuncia.
+      DENUNCIAS_API_URL: ${env:DENUNCIAS_API_URL, ''}
+      DENUNCIAS_API_KEY: ${env:DENUNCIAS_API_KEY, ''}
       TALLERES_API_URL:
         Fn::Join:
           - ''

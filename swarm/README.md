@@ -55,7 +55,7 @@ docker compose logs -f ms-talleres
 
 | Microservicio | Directo | A través del API Gateway |
 |---|---|---|
-| ms-usuarios | http://localhost:8082/api/v1/usuarios | http://localhost:8000/api/v1/usuarios |
+| ms-usuarios | http://localhost:8082/api/v2/usuarios | http://localhost:8000/api/v2/usuarios |
 | ms-denuncias | http://localhost:8081/api/v2/denuncias (requiere JWT) | http://localhost:8000/api/v2/denuncias |
 | ms-talleres | http://localhost:8083/api/v2/talleres · [Swagger](http://localhost:8083/swagger-ui.html) | http://localhost:8000/api/v2/talleres |
 | ms-polizas | http://localhost:8084/api/v2/polizas · [Swagger](http://localhost:8084/swagger-ui.html) | http://localhost:8000/api/v2/polizas |
@@ -173,7 +173,7 @@ bash scripts/08-eliminar-stack.sh            # docker stack rm (volúmenes y sec
 docker swarm leave --force                   # sacar el nodo del clúster
 ```
 
-Si modificas `gateway/nginx.conf`, sube el número de versión (por ejemplo `GATEWAY_CONF_VERSION=3 bash scripts/04-desplegar-stack.sh`; el valor por defecto actual es 2), porque los *configs* de Swarm son inmutables.
+Si modificas `gateway/nginx.conf`, sube el número de versión (por ejemplo `GATEWAY_CONF_VERSION=4 bash scripts/04-desplegar-stack.sh`; el valor por defecto actual es 3), porque los *configs* de Swarm son inmutables.
 
 ---
 

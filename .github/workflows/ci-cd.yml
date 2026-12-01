@@ -19,6 +19,8 @@
 #   TALLERES_API_KEY      (texto de al menos 20 caracteres, es la API key del API Gateway)
 #   POLIZAS_API_URL       (URL del API Gateway de ms-polizas, ej: https://<id>.execute-api.us-east-1.amazonaws.com/dev)
 #   POLIZAS_API_KEY       (API key del API Gateway de ms-polizas: el mismo valor del secret POLIZAS_API_KEY de ese repo)
+#   DENUNCIAS_API_URL     (opcional: URL del API Gateway de ms-denuncias; la Lambda le informa ASIGNADA / RECHAZADA)
+#   DENUNCIAS_API_KEY     (opcional: API key del API Gateway de ms-denuncias)
 #   TALLERES_DB_PASSWORD  (opcional, minimo 8 caracteres: clave de RDS. Sin el, la Lambda usa H2 en memoria)
 # ============================================================
 name: Pipeline CI/CD - ms-talleres (Java 21)
@@ -160,6 +162,8 @@ jobs:
           TALLERES_API_KEY: ${{ secrets.TALLERES_API_KEY }}
           POLIZAS_API_URL: ${{ secrets.POLIZAS_API_URL }}
           POLIZAS_API_KEY: ${{ secrets.POLIZAS_API_KEY }}
+          DENUNCIAS_API_URL: ${{ secrets.DENUNCIAS_API_URL }}
+          DENUNCIAS_API_KEY: ${{ secrets.DENUNCIAS_API_KEY }}
         run: |
           if [ ${#TALLERES_API_KEY} -lt 20 ]; then
             echo "::error::Falta el secret TALLERES_API_KEY o tiene menos de 20 caracteres"
@@ -173,6 +177,10 @@ jobs:
           if [ -z "$POLIZAS_API_KEY" ]; then
             echo "::error::Falta el secret POLIZAS_API_KEY (API key del API Gateway de ms-polizas)"
             exit 1
+          fi
+          # ms-denuncias es opcional: sin el, se asigna el taller pero no se actualiza el estado de la denuncia
+          if [ -z "$DENUNCIAS_API_URL" ] || [ -z "$DENUNCIAS_API_KEY" ]; then
+            echo "::warning::Sin DENUNCIAS_API_URL / DENUNCIAS_API_KEY: la Lambda asignarTaller no informara ASIGNADA / RECHAZADA a ms-denuncias"
           fi
 
       - name: Configurar conexion a la base de datos (RDS o H2)
@@ -213,6 +221,8 @@ jobs:
           TALLERES_API_KEY: ${{ secrets.TALLERES_API_KEY }}
           POLIZAS_API_URL: ${{ secrets.POLIZAS_API_URL }}
           POLIZAS_API_KEY: ${{ secrets.POLIZAS_API_KEY }}
+          DENUNCIAS_API_URL: ${{ secrets.DENUNCIAS_API_URL }}
+          DENUNCIAS_API_KEY: ${{ secrets.DENUNCIAS_API_KEY }}
         run: npx --yes serverless@3.38.0 deploy --stage "$STAGE" --verbose
 
       - name: Obtener URL del API Gateway

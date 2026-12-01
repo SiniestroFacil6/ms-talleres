@@ -24,6 +24,13 @@ import java.util.List;
 @Transactional(readOnly = true)
 public class AsignacionServiceImpl implements AsignacionService {
 
+    /**
+     * Texto que identifica el rechazo por poliza no vigente dentro del mensaje del 422.
+     * La Lambda asignarTaller lo usa para distinguir este resultado de negocio (denuncia RECHAZADA)
+     * de un 422 por falta de cupo (que si se reintenta).
+     */
+    public static final String MOTIVO_SIN_POLIZA_VIGENTE = "no tiene póliza vigente";
+
     private final AsignacionRepository asignacionRepository;
     private final TallerRepository tallerRepository;
     private final TallerMapper tallerMapper;
@@ -140,7 +147,7 @@ public class AsignacionServiceImpl implements AsignacionService {
         if (!poliza.vigente()) {
             String motivo = poliza.motivo() != null ? poliza.motivo() : "sin detalle de ms-polizas";
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT,
-                    "El vehículo " + patente + " no tiene póliza vigente: " + motivo);
+                    "El vehículo " + patente + " " + MOTIVO_SIN_POLIZA_VIGENTE + ": " + motivo);
         }
     }
 

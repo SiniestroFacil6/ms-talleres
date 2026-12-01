@@ -19,6 +19,9 @@ Java 21 · Spring Boot 4 (Web MVC, Data JPA, Validation, Actuator) · MySQL 8 (A
                                         │
  ms-denuncias ──► SQS siniestrofacil-asignaciones-dev ──► Lambda "asignarTaller" (FaaS)
  (productor)            │ 3 recepciones fallidas              (consumidor)
+      ▲                 │                                         │
+      └─────────────────┼─────────────────────────────────────────┘
+        PUT /api/v2/denuncias/folio/{folio}/estado  (ASIGNADA / RECHAZADA, x-api-key de ms-denuncias)
                         ▼
                 SQS ...-dev-dlq (mensajes fallidos)
 ```
@@ -29,8 +32,12 @@ Java 21 · Spring Boot 4 (Web MVC, Data JPA, Validation, Actuator) · MySQL 8 (A
    - Si está vigente, asigna automáticamente el taller disponible con más cupos.
    - Si no tiene póliza vigente (sin póliza, vencida o suspendida), responde **422** con el motivo que entrega ms-polizas y **no asigna taller**.
    - Si ms-polizas no responde, responde **503**: la asignación no se hace sin verificar y el mensaje se reintenta.
-4. Si el vehículo no tiene póliza vigente, si no hay talleres con cupo, si ms-talleres o ms-polizas fallan o si el mensaje viene con datos inválidos, el mensaje vuelve a la cola y se reintenta. Después de 3 recepciones pasa a la **DLQ**, así que ninguna denuncia se pierde en silencio. Si la denuncia llega sin descripción, la Lambda usa un texto por defecto.
-5. ms-talleres impide que una denuncia tenga dos asignaciones vigentes, con una restricción `UNIQUE` en la base de datos. Como SQS entrega cada mensaje *al menos una vez*, un mensaje duplicado termina en `409 Conflict` y se da por procesado.
+4. La Lambda **informa el resultado a ms-denuncias** (`PUT /api/v2/denuncias/folio/{folio}/estado`, con su API key):
+   - Taller asignado (201) o ya asignado (409) → la denuncia queda **ASIGNADA**.
+   - Sin póliza vigente (422 por póliza) → la denuncia queda **RECHAZADA**. Es un resultado de negocio: el mensaje se da por procesado y **no** va a la DLQ.
+   - Si ms-denuncias no responde, el mensaje se reintenta (es seguro: el POST responde 409 y el PUT deja el mismo estado). Si responde 404 (el folio no existe allá) se registra y se da por procesado.
+5. Si no hay talleres con cupo, si ms-talleres o ms-polizas fallan o si el mensaje viene con datos inválidos, el mensaje vuelve a la cola y se reintenta. Después de 3 recepciones pasa a la **DLQ**, así que ninguna denuncia se pierde en silencio. Si la denuncia llega sin descripción, la Lambda usa un texto por defecto.
+6. ms-talleres impide que una denuncia tenga dos asignaciones vigentes, con una restricción `UNIQUE` en la base de datos. Como SQS entrega cada mensaje *al menos una vez*, un mensaje duplicado termina en `409 Conflict` y se da por procesado.
 
 **Requerimiento que resuelve la cola:** la asignación de taller es asíncrona y tolerante a fallos. Un peak de denuncias, por ejemplo después de un temporal, no bloquea al asegurado ni se pierde: la cola absorbe la carga y la Lambda escala según la cantidad de mensajes.
 
@@ -114,7 +121,7 @@ Incluye pruebas de:
 - Cliente de ms-polizas (`PolizasClient`): URL y API key, respuesta vigente / no vigente, y 503 ante errores HTTP, sin conexión o respuesta ilegible.
 - Controlador (MockMvc).
 - Repositorio (H2), incluida la restricción `UNIQUE` del folio vigente.
-- La función serverless `AsignacionSqsHandler`: lote OK, reintento ante 5xx/422 o error de red, mensajes inválidos que terminan en la DLQ, descripción por defecto y respuesta parcial por lote.
+- La función serverless `AsignacionSqsHandler`: notificación a ms-denuncias (ASIGNADA con 201/409, RECHAZADA sin póliza sin pasar a la DLQ, reintento si ms-denuncias falla, 404 tolerado), lote OK, reintento ante 5xx/422 o error de red, mensajes inválidos que terminan en la DLQ, descripción por defecto y respuesta parcial por lote.
 
 ## Pipeline CI/CD (GitHub Actions)
 
@@ -141,6 +148,8 @@ En **Settings → Secrets and variables → Actions → Repository secrets**. Ti
 | `TALLERES_API_KEY` | Texto libre de **al menos 20 caracteres**. Es la API key del API Gateway |
 | `POLIZAS_API_URL` | URL del API Gateway de **ms-polizas**, por ejemplo `https://<id>.execute-api.us-east-1.amazonaws.com/dev` (aparece en el resumen del pipeline de ms-polizas) |
 | `POLIZAS_API_KEY` | API key del API Gateway de ms-polizas: el **mismo valor** del secret `POLIZAS_API_KEY` de ese repo |
+| `DENUNCIAS_API_URL` | *Opcional*: URL del API Gateway de **ms-denuncias**. La Lambda `asignarTaller` le informa si la denuncia quedó ASIGNADA o RECHAZADA. Sin él, se asigna el taller pero no se actualiza el estado de la denuncia |
+| `DENUNCIAS_API_KEY` | *Opcional*: API key del API Gateway de ms-denuncias (el mismo valor que usa ese repo) |
 | `TALLERES_DB_PASSWORD` | *Opcional*: clave de la base RDS, de **al menos 8 caracteres**, sin `/`, `@`, `"` ni espacios. Si no existe, la Lambda usa H2 en memoria (modo demo) |
 
 Después de renovar las credenciales, se puede volver a desplegar sin hacer commit: **Actions → Pipeline CI/CD → Run workflow**.
