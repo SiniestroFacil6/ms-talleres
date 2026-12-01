@@ -162,13 +162,11 @@ services:
 
   ms-polizas:
     image: ${REGISTRY:-127.0.0.1:5000}/ms-polizas:${TAG:-latest}
+    # El HEALTHCHECK (GET /actuator/health) viene definido en su Dockerfile
     environment:
       <<: *microservicio-env
       DB_HOST: mysql-polizas
     secrets: *db-secret
-    healthcheck:
-      <<: *http-healthcheck
-      test: ["CMD", "bash", "-c", "</dev/tcp/127.0.0.1/8084"]
     networks: [backend]
     deploy:
       <<: *microservicio-deploy

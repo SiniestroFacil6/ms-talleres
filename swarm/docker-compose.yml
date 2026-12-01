@@ -130,14 +130,12 @@ services:
   ms-polizas:
     build: ../../ms-polizas
     image: siniestrofacil/ms-polizas:latest
+    # El HEALTHCHECK (GET /actuator/health) viene definido en su Dockerfile
     environment:
       <<: *db-env
       DB_HOST: mysql-polizas
     ports:
       - "8084:8084"
-    healthcheck:
-      <<: *http-healthcheck
-      test: ["CMD", "bash", "-c", "</dev/tcp/127.0.0.1/8084"]
     depends_on:
       mysql-polizas:
         condition: service_healthy

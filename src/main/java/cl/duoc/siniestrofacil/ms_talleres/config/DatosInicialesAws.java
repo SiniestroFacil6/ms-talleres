@@ -11,9 +11,9 @@ import org.springframework.stereotype.Component;
 import java.util.List;
 
 /**
- * Carga talleres de ejemplo cuando la aplicacion corre en AWS Lambda (perfil "aws").
- * En Lambda la base de datos es H2 en memoria, por lo que parte vacia en cada contenedor nuevo;
- * sin estos datos la funcion asignarTaller no tendria talleres disponibles a los que asignar.
+ * Carga talleres de ejemplo cuando la aplicacion corre en AWS Lambda (perfil "aws") y la base esta vacia:
+ * la primera vez con Amazon RDS, o en cada contenedor nuevo en modo demo (H2 en memoria).
+ * Sin estos datos la funcion asignarTaller no tendria talleres disponibles a los que asignar.
  */
 @Component
 @Profile("aws")
