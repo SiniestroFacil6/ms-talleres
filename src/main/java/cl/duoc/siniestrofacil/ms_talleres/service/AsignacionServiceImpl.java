@@ -1,6 +1,8 @@
 
 package cl.duoc.siniestrofacil.ms_talleres.service;
 
+import cl.duoc.siniestrofacil.ms_talleres.cliente.PolizasClient;
+import cl.duoc.siniestrofacil.ms_talleres.cliente.VigenciaPoliza;
 import cl.duoc.siniestrofacil.ms_talleres.dto.AsignacionRequest;
 import cl.duoc.siniestrofacil.ms_talleres.dto.AsignacionResponse;
 import cl.duoc.siniestrofacil.ms_talleres.model.Asignacion;
@@ -25,13 +27,16 @@ public class AsignacionServiceImpl implements AsignacionService {
     private final AsignacionRepository asignacionRepository;
     private final TallerRepository tallerRepository;
     private final TallerMapper tallerMapper;
+    private final PolizasClient polizasClient;
 
     public AsignacionServiceImpl(AsignacionRepository asignacionRepository,
                                  TallerRepository tallerRepository,
-                                 TallerMapper tallerMapper) {
+                                 TallerMapper tallerMapper,
+                                 PolizasClient polizasClient) {
         this.asignacionRepository = asignacionRepository;
         this.tallerRepository = tallerRepository;
         this.tallerMapper = tallerMapper;
+        this.polizasClient = polizasClient;
     }
 
     @Override
@@ -41,13 +46,16 @@ public class AsignacionServiceImpl implements AsignacionService {
         if (asignacionRepository.existsByFolioDenunciaAndEstadoNot(folio, EstadoAsignacion.CANCELADA)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "La denuncia " + folio + " ya tiene un taller asignado");
         }
+        String patente = request.patenteVehiculo().toUpperCase();
+        validarPolizaVigente(patente);
+
         Taller taller = request.tallerId() != null
                 ? validarTallerElegido(request.tallerId())
                 : elegirTallerDisponible(request.comunaPreferida());
 
         Asignacion asignacion = new Asignacion(
                 folio,
-                request.patenteVehiculo().toUpperCase(),
+                patente,
                 request.descripcionDanos(),
                 LocalDateTime.now(),
                 EstadoAsignacion.ASIGNADA,
@@ -120,6 +128,20 @@ public class AsignacionServiceImpl implements AsignacionService {
         Asignacion asignacion = buscar(id);
         asignacion.getTaller().getAsignaciones().remove(asignacion);
         asignacionRepository.delete(asignacion);
+    }
+
+    /**
+     * Regla de negocio: solo se asigna taller si el vehiculo tiene una poliza vigente en ms-polizas.
+     * Sin poliza vigente responde 422 (la denuncia no esta cubierta). Si ms-polizas no responde,
+     * PolizasClient lanza 503 y la asignacion no se hace sin verificar.
+     */
+    private void validarPolizaVigente(String patente) {
+        VigenciaPoliza poliza = polizasClient.consultarVigencia(patente);
+        if (!poliza.vigente()) {
+            String motivo = poliza.motivo() != null ? poliza.motivo() : "sin detalle de ms-polizas";
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT,
+                    "El vehículo " + patente + " no tiene póliza vigente: " + motivo);
+        }
     }
 
     private Taller elegirTallerDisponible(String comunaPreferida) {

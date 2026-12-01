@@ -152,6 +152,8 @@ services:
     environment:
       <<: *microservicio-env
       DB_HOST: mysql-talleres
+      # Antes de asignar un taller se verifica la poliza vigente en ms-polizas (red overlay, sin publicar puertos)
+      POLIZAS_API_URL: http://ms-polizas:8084
     secrets: *db-secret
     networks: [backend]
     deploy:

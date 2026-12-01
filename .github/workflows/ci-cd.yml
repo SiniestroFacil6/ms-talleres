@@ -8,7 +8,8 @@
 #  3. Despliegue  : Serverless Framework despliega la Lambda "api" + API Gateway (API key + plan
 #                   de uso) y la Lambda consumidora "asignarTaller" conectada a la cola.
 #  4. Verificacion: prueba el API desplegado (sin API key -> 403, con API key -> 200), el flujo
-#                   asincrono cola -> Lambda -> ms-talleres y una rafaga de carga contra API Gateway.
+#                   asincrono cola -> Lambda -> ms-talleres -> ms-polizas, que un vehiculo sin poliza
+#                   vigente NO recibe taller (422) y una rafaga de carga contra API Gateway.
 #
 # En Pull Requests solo se ejecuta la etapa 1. Las etapas 2-4 se ejecutan con push a main
 # o manualmente (Actions > Run workflow), por ejemplo despues de renovar las credenciales.
@@ -16,6 +17,8 @@
 # Secrets del repositorio (Settings > Secrets and variables > Actions > Repository secrets):
 #   AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN  (AWS Academy > AWS Details)
 #   TALLERES_API_KEY      (texto de al menos 20 caracteres, es la API key del API Gateway)
+#   POLIZAS_API_URL       (URL del API Gateway de ms-polizas, ej: https://<id>.execute-api.us-east-1.amazonaws.com/dev)
+#   POLIZAS_API_KEY       (API key del API Gateway de ms-polizas: el mismo valor del secret POLIZAS_API_KEY de ese repo)
 #   TALLERES_DB_PASSWORD  (opcional, minimo 8 caracteres: clave de RDS. Sin el, la Lambda usa H2 en memoria)
 # ============================================================
 name: Pipeline CI/CD - ms-talleres (Java 21)
@@ -152,12 +155,23 @@ jobs:
           name: ms-talleres-build
           path: target/
 
-      - name: Verificar secret TALLERES_API_KEY
+      - name: Verificar secrets TALLERES_API_KEY, POLIZAS_API_URL y POLIZAS_API_KEY
         env:
           TALLERES_API_KEY: ${{ secrets.TALLERES_API_KEY }}
+          POLIZAS_API_URL: ${{ secrets.POLIZAS_API_URL }}
+          POLIZAS_API_KEY: ${{ secrets.POLIZAS_API_KEY }}
         run: |
           if [ ${#TALLERES_API_KEY} -lt 20 ]; then
             echo "::error::Falta el secret TALLERES_API_KEY o tiene menos de 20 caracteres"
+            exit 1
+          fi
+          # ms-talleres consulta a ms-polizas antes de asignar un taller (poliza vigente)
+          case "$POLIZAS_API_URL" in
+            https://*) ;;
+            *) echo "::error::Falta el secret POLIZAS_API_URL (URL del API Gateway de ms-polizas, https://...)"; exit 1 ;;
+          esac
+          if [ -z "$POLIZAS_API_KEY" ]; then
+            echo "::error::Falta el secret POLIZAS_API_KEY (API key del API Gateway de ms-polizas)"
             exit 1
           fi
 
@@ -197,6 +211,8 @@ jobs:
       - name: Desplegar a AWS Cloud (Serverless Framework)
         env:
           TALLERES_API_KEY: ${{ secrets.TALLERES_API_KEY }}
+          POLIZAS_API_URL: ${{ secrets.POLIZAS_API_URL }}
+          POLIZAS_API_KEY: ${{ secrets.POLIZAS_API_KEY }}
         run: npx --yes serverless@3.38.0 deploy --stage "$STAGE" --verbose
 
       - name: Obtener URL del API Gateway
@@ -270,6 +286,29 @@ jobs:
             fi
           done
           echo "::error::No se encontro la asignacion del folio $FOLIO. Revisar los logs de CloudWatch de ms-talleres-$STAGE-asignarTaller"
+          exit 1
+
+      - name: Regla de negocio - sin poliza vigente no se asigna taller (422)
+        env:
+          ENDPOINT: ${{ needs.cd-deploy-aws.outputs.endpoint }}
+          TALLERES_API_KEY: ${{ secrets.TALLERES_API_KEY }}
+        run: |
+          # ZZZZ99 no tiene poliza en ms-polizas: ms-talleres debe consultarla y rechazar la asignacion
+          FOLIO="SP$(date +%H%M%S)"
+          CUERPO=$(jq -cn --arg folio "$FOLIO" '{folioDenuncia:$folio, patenteVehiculo:"ZZZZ99",
+            descripcionDanos:"Prueba automatica: vehiculo sin poliza"}')
+          for intento in 1 2 3 4 5 6; do
+            CODIGO=$(curl -s -o respuesta.json -w '%{http_code}' -H "x-api-key: $TALLERES_API_KEY" \
+              -H "Content-Type: application/json" -d "$CUERPO" "$ENDPOINT/api/v2/asignaciones")
+            echo "Intento $intento -> HTTP $CODIGO: $(cat respuesta.json)"
+            # 503/504 = ms-polizas todavia arrancando (arranque en frio): se reintenta
+            if [ "$CODIGO" = "422" ]; then
+              echo "### Sin poliza vigente -> 422, no se asigna taller (ms-talleres consulto a ms-polizas)" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            if [ "$CODIGO" != "503" ] && [ "$CODIGO" != "504" ]; then exit 1; fi
+            sleep 10
+          done
           exit 1
 
       - name: Rafaga de carga contra API Gateway (escalado de Lambda y throttling)
