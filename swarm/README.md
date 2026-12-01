@@ -38,6 +38,8 @@ git clone https://github.com/SiniestroFacil6/ms-polizas.git
 git clone https://github.com/SiniestroFacil6/ms-talleres.git
 ```
 
+> `ms-usuarios` es un repositorio **privado** de la organización: para clonarlo se necesita acceso a SiniestroFacil6 (si `git clone` pide credenciales o responde *Repository not found*, solicitar acceso al equipo). Su rama por defecto es `develop`.
+
 - En Windows, los scripts `.sh` se ejecutan desde **Git Bash**, que viene incluido con Git for Windows.
 
 ---
