@@ -11,7 +11,11 @@
             <directory>${project.build.directory}/lib</directory>
             <outputDirectory>lib</outputDirectory>
             <excludes>
-                <exclude>tomcat-embed*</exclude>
+                <!-- En Lambda no hay servidor Tomcat: se excluyen core y websocket.
+                     tomcat-embed-el SI se incluye: es la implementacion de jakarta.el que
+                     Hibernate Validator necesita para interpolar los mensajes de @Valid. -->
+                <exclude>tomcat-embed-core*</exclude>
+                <exclude>tomcat-embed-websocket*</exclude>
                 <exclude>lombok*</exclude>
             </excludes>
         </fileSet>
