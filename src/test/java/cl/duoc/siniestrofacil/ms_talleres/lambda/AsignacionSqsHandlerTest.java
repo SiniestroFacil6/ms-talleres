@@ -49,7 +49,7 @@ class AsignacionSqsHandlerTest {
         assertThat(respuesta.getBatchItemFailures()).isEmpty();
         ArgumentCaptor<HttpRequest> captor = ArgumentCaptor.forClass(HttpRequest.class);
         verify(httpClient).send(captor.capture(), any());
-        assertThat(captor.getValue().uri().toString()).isEqualTo("https://api.ejemplo.com/dev/api/v1/asignaciones");
+        assertThat(captor.getValue().uri().toString()).isEqualTo("https://api.ejemplo.com/dev/api/v2/asignaciones");
         assertThat(captor.getValue().headers().firstValue("x-api-key")).contains("clave-de-prueba");
         assertThat(captor.getValue().method()).isEqualTo("POST");
     }

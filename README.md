@@ -12,7 +12,7 @@ Java 21 · Spring Boot 4 (Web MVC, Data JPA, Validation, Actuator) · MySQL 8 (A
                   x-api-key + plan de uso (throttling)
  Cliente ──HTTPS──► API Gateway ──► Lambda "api"  (ms-talleres Spring Boot) ──► Amazon RDS MySQL
                                         ▲                                       (db_talleres)
-                                        │ POST /api/v1/asignaciones
+                                        │ POST /api/v2/asignaciones
                                         │
  ms-denuncias ──► SQS siniestrofacil-asignaciones-dev ──► Lambda "asignarTaller" (FaaS)
  (productor)            │ 3 recepciones fallidas              (consumidor)
@@ -60,7 +60,7 @@ docker run -d --name mysql-talleres -p 3308:3306 -e MYSQL_ROOT_PASSWORD=root -e 
 java -jar target/ms-talleres-0.0.1-SNAPSHOT.jar
 ```
 
-- API: http://localhost:8083/api/v1/talleres
+- API: http://localhost:8083/api/v2/talleres
 - Swagger UI: http://localhost:8083/swagger-ui.html
 
 - Health: http://localhost:8083/actuator/health
@@ -87,14 +87,14 @@ Para levantar el **sistema completo** (4 microservicios, 4 bases de datos y el A
 
 | Método | Ruta | Descripción |
 |---|---|---|
-| `POST` | `/api/v1/talleres` | Registra un taller (valida el RUT con módulo 11) |
-| `GET` | `/api/v1/talleres?comuna=` | Lista talleres |
-| `GET` | `/api/v1/talleres/disponibles` | Talleres disponibles y con cupo |
-| `GET` | `/api/v1/talleres/{id}/asignaciones` | Asignaciones de un taller |
-| `POST` | `/api/v1/asignaciones` | Asigna un taller a una denuncia (automático o a un taller específico) |
-| `GET` | `/api/v1/asignaciones?folioDenuncia=` | Busca asignaciones por folio o estado |
-| `PATCH` | `/api/v1/asignaciones/{id}/recepcion` | Confirma la recepción del vehículo |
-| `PATCH` | `/api/v1/asignaciones/{id}/estado` | Cambia el estado (EN_REPARACION, FINALIZADA, CANCELADA) |
+| `POST` | `/api/v2/talleres` | Registra un taller (valida el RUT con módulo 11) |
+| `GET` | `/api/v2/talleres?comuna=` | Lista talleres |
+| `GET` | `/api/v2/talleres/disponibles` | Talleres disponibles y con cupo |
+| `GET` | `/api/v2/talleres/{id}/asignaciones` | Asignaciones de un taller |
+| `POST` | `/api/v2/asignaciones` | Asigna un taller a una denuncia (automático o a un taller específico) |
+| `GET` | `/api/v2/asignaciones?folioDenuncia=` | Busca asignaciones por folio o estado |
+| `PATCH` | `/api/v2/asignaciones/{id}/recepcion` | Confirma la recepción del vehículo |
+| `PATCH` | `/api/v2/asignaciones/{id}/estado` | Cambia el estado (EN_REPARACION, FINALIZADA, CANCELADA) |
 
 ## Pruebas
 
@@ -144,8 +144,8 @@ La URL aparece en el resumen del pipeline (etapa 3) y tiene la forma `https://<i
 API=https://<id>.execute-api.us-east-1.amazonaws.com/dev
 KEY=<valor del secret TALLERES_API_KEY>
 
-curl -i $API/api/v1/talleres                         # 403 Forbidden: API Gateway bloquea sin API key
-curl -H "x-api-key: $KEY" $API/api/v1/talleres       # 200 con los 3 talleres de ejemplo
+curl -i $API/api/v2/talleres                         # 403 Forbidden: API Gateway bloquea sin API key
+curl -H "x-api-key: $KEY" $API/api/v2/talleres       # 200 con los 3 talleres de ejemplo
 
 # Flujo asíncrono: publicar un mensaje en la cola (lo mismo que hace ms-denuncias)
 COLA=$(aws sqs get-queue-url --queue-name siniestrofacil-asignaciones-dev --query QueueUrl --output text)
@@ -153,7 +153,7 @@ aws sqs send-message --queue-url $COLA --message-body \
   '{"tipo":"DENUNCIA_REGISTRADA","folio":"DEMO0001","patenteVehiculo":"ABCD12","descripcion":"Choque por alcance"}'
 
 # Unos segundos después, la Lambda asignarTaller ya creó la asignación
-curl -H "x-api-key: $KEY" "$API/api/v1/asignaciones?folioDenuncia=DEMO0001"
+curl -H "x-api-key: $KEY" "$API/api/v2/asignaciones?folioDenuncia=DEMO0001"
 
 # Logs de la función serverless
 aws logs tail /aws/lambda/ms-talleres-dev-asignarTaller --since 10m

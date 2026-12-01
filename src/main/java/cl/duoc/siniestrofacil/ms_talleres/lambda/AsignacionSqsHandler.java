@@ -22,7 +22,7 @@ import java.util.Map;
  * <p>
  * Flujo: ms-denuncias registra una denuncia y publica un mensaje DENUNCIA_REGISTRADA en la cola.
  * SQS invoca esta funcion con un lote de mensajes; por cada uno se llama a la API de ms-talleres
- * (POST /api/v1/asignaciones, a traves de API Gateway con API key) para asignar automaticamente
+ * (POST /api/v2/asignaciones, a traves de API Gateway con API key) para asignar automaticamente
  * un taller disponible.
  * <p>
  * Manejo de errores (respuesta parcial por lote, ReportBatchItemFailures):
@@ -37,7 +37,7 @@ import java.util.Map;
  */
 public class AsignacionSqsHandler implements RequestHandler<SQSEvent, SQSBatchResponse> {
 
-    private static final String RUTA_ASIGNACIONES = "/api/v1/asignaciones";
+    private static final String RUTA_ASIGNACIONES = "/api/v2/asignaciones";
     static final String DESCRIPCION_POR_DEFECTO = "Sin descripcion (denuncia registrada en ms-denuncias)";
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final HttpClient HTTP_CLIENT = HttpClient.newBuilder()

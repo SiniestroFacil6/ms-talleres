@@ -25,7 +25,7 @@ import java.net.URI;
 import java.util.List;
 
 @RestController
-@RequestMapping("/api/v1/talleres")
+@RequestMapping("/api/v2/talleres")
 @Tag(name = "Talleres", description = "Registro de talleres en convenio y su disponibilidad")
 public class TallerController {
 

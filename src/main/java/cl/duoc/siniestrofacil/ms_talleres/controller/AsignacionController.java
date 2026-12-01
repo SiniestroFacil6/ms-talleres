@@ -26,7 +26,7 @@ import java.util.List;
 
 
 @RestController
-@RequestMapping("/api/v1/asignaciones")
+@RequestMapping("/api/v2/asignaciones")
 @Tag(name = "Asignaciones", description = "Asignación de denuncias a talleres y recepción de vehículos")
 public class AsignacionController {
 

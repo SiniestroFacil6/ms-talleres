@@ -28,5 +28,5 @@ sleep 5
 docker stack services siniestrofacil
 echo
 echo ">> API Gateway (unico punto de entrada): http://localhost:8000"
-echo "     /api/v1/talleres  /api/v1/asignaciones  /api/v1/denuncias  /api/v1/usuarios  /api/v1/polizas"
+echo "     /api/v2/talleres  /api/v2/asignaciones  /api/v2/denuncias  /api/v1/usuarios  /api/v2/polizas"
 echo ">> Visualizador del cluster: http://localhost:8080"

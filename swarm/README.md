@@ -12,7 +12,7 @@ Esta carpeta tiene lo necesario para levantar el sistema completo en contenedore
 ```
                         ┌──────────────────── red overlay "backend" ─────────────────────┐
  Cliente ──:8000──► api-gateway (nginx) ──►  ms-usuarios  (x2) ──► mysql-usuarios
-                    · rutas /api/v1/...  ──►  ms-denuncias (x2) ──► mysql-denuncias
+                    · rutas /api/v2/...  ──►  ms-denuncias (x2) ──► mysql-denuncias
                     · 429 si excede tasa ──►  ms-talleres  (x3) ──► mysql-talleres
                     · oculta /actuator   ──►  ms-polizas   (x2) ──► mysql-polizas
                         └────────────────────────────────────────────────────────────────┘
@@ -56,9 +56,9 @@ docker compose logs -f ms-talleres
 | Microservicio | Directo | A través del API Gateway |
 |---|---|---|
 | ms-usuarios | http://localhost:8082/api/v1/usuarios | http://localhost:8000/api/v1/usuarios |
-| ms-denuncias | http://localhost:8081/api/v1/denuncias (requiere JWT) | http://localhost:8000/api/v1/denuncias |
-| ms-talleres | http://localhost:8083/api/v1/talleres · [Swagger](http://localhost:8083/swagger-ui.html) | http://localhost:8000/api/v1/talleres |
-| ms-polizas | http://localhost:8084/api/v1/polizas · [Swagger](http://localhost:8084/swagger-ui.html) | http://localhost:8000/api/v1/polizas |
+| ms-denuncias | http://localhost:8081/api/v2/denuncias (requiere JWT) | http://localhost:8000/api/v2/denuncias |
+| ms-talleres | http://localhost:8083/api/v2/talleres · [Swagger](http://localhost:8083/swagger-ui.html) | http://localhost:8000/api/v2/talleres |
+| ms-polizas | http://localhost:8084/api/v2/polizas · [Swagger](http://localhost:8084/swagger-ui.html) | http://localhost:8000/api/v2/polizas |
 
 En local cada microservicio publica su puerto para poder probarlo directamente. En Swarm solo se publica el gateway.
 
@@ -135,7 +135,7 @@ Opciones del despliegue:
 
 Una vez desplegado:
 
-- **API Gateway** (único punto de entrada): **http://localhost:8000**, por ejemplo http://localhost:8000/api/v1/talleres. Por el routing mesh responde en la IP de **cualquier** nodo.
+- **API Gateway** (único punto de entrada): **http://localhost:8000**, por ejemplo http://localhost:8000/api/v2/talleres. Por el routing mesh responde en la IP de **cualquier** nodo.
 - **Visualizador del clúster**: **http://localhost:8080**, que muestra qué contenedor corre en qué nodo.
 
 Las bases de datos tardan unos segundos en iniciar. Mientras tanto, los microservicios pueden reiniciarse un par de veces hasta que MySQL responda, porque Swarm ignora `depends_on`. Es el comportamiento esperado: la `restart_policy` los vuelve a levantar y el healthcheck evita que reciban tráfico antes de estar listos.
@@ -149,7 +149,7 @@ Las bases de datos tardan unos segundos en iniciar. Mientras tanto, los microser
 bash scripts/05-escalar.sh ms-talleres 6
 
 # Generar carga a través del gateway mientras tanto, para comprobar que el servicio sigue respondiendo
-bash scripts/06-prueba-carga.sh http://localhost:8000/api/v1/talleres 500 30
+bash scripts/06-prueba-carga.sh http://localhost:8000/api/v2/talleres 500 30
 
 # Escalar hacia abajo: de 6 a 2 réplicas
 bash scripts/05-escalar.sh ms-talleres 2
@@ -173,7 +173,7 @@ bash scripts/08-eliminar-stack.sh            # docker stack rm (volúmenes y sec
 docker swarm leave --force                   # sacar el nodo del clúster
 ```
 
-Si modificas `gateway/nginx.conf`, despliega con `GATEWAY_CONF_VERSION=2 bash scripts/04-desplegar-stack.sh`, porque los *configs* de Swarm son inmutables.
+Si modificas `gateway/nginx.conf`, sube el número de versión (por ejemplo `GATEWAY_CONF_VERSION=3 bash scripts/04-desplegar-stack.sh`; el valor por defecto actual es 2), porque los *configs* de Swarm son inmutables.
 
 ---
 

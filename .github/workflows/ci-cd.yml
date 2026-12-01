@@ -208,7 +208,7 @@ jobs:
           {
             echo "### ms-talleres desplegado"
             echo "- API Gateway: \`$ENDPOINT\`"
-            echo "- Ejemplo: \`GET $ENDPOINT/api/v1/talleres\` con header \`x-api-key\`"
+            echo "- Ejemplo: \`GET $ENDPOINT/api/v2/talleres\` con header \`x-api-key\`"
             echo "- Commit: \`${{ github.sha }}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -230,7 +230,7 @@ jobs:
         env:
           ENDPOINT: ${{ needs.cd-deploy-aws.outputs.endpoint }}
         run: |
-          CODIGO=$(curl -s -o /dev/null -w '%{http_code}' "$ENDPOINT/api/v1/talleres")
+          CODIGO=$(curl -s -o /dev/null -w '%{http_code}' "$ENDPOINT/api/v2/talleres")
           echo "Sin x-api-key -> HTTP $CODIGO"
           test "$CODIGO" = "403"
 
@@ -242,7 +242,7 @@ jobs:
           # El primer llamado puede tardar por el arranque en frio de Spring Boot en Lambda
           for intento in 1 2 3 4 5 6; do
             CODIGO=$(curl -s -o respuesta.json -w '%{http_code}' -H "x-api-key: $TALLERES_API_KEY" \
-              "$ENDPOINT/api/v1/talleres")
+              "$ENDPOINT/api/v2/talleres")
             echo "Intento $intento -> HTTP $CODIGO"
             if [ "$CODIGO" = "200" ]; then cat respuesta.json; echo; exit 0; fi
             sleep 10
@@ -262,7 +262,7 @@ jobs:
           echo "Mensaje enviado con folio $FOLIO, esperando a la Lambda asignarTaller..."
           for intento in 1 2 3 4 5 6 7 8 9; do
             sleep 10
-            RESPUESTA=$(curl -s -H "x-api-key: $TALLERES_API_KEY" "$ENDPOINT/api/v1/asignaciones?folioDenuncia=$FOLIO")
+            RESPUESTA=$(curl -s -H "x-api-key: $TALLERES_API_KEY" "$ENDPOINT/api/v2/asignaciones?folioDenuncia=$FOLIO")
             echo "Intento $intento -> $RESPUESTA"
             if echo "$RESPUESTA" | grep -q "$FOLIO"; then
               echo "### Flujo SQS -> Lambda -> ms-talleres OK (folio $FOLIO)" >> "$GITHUB_STEP_SUMMARY"
@@ -280,7 +280,7 @@ jobs:
           # 100 peticiones con 10 en paralelo: Lambda crea mas contenedores segun la demanda y el
           # plan de uso (10 req/s, rafaga 20) responde 429 a lo que excede el limite configurado.
           seq 100 | xargs -P 10 -I{} curl -s -o /dev/null -w '%{http_code}\n' \
-            -H "x-api-key: $TALLERES_API_KEY" "$ENDPOINT/api/v1/talleres/disponibles" \
+            -H "x-api-key: $TALLERES_API_KEY" "$ENDPOINT/api/v2/talleres/disponibles" \
             | sort | uniq -c | tee resultado.txt
           {
             echo "### Prueba de carga (100 peticiones, 10 concurrentes)"

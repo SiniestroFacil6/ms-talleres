@@ -104,7 +104,7 @@ public class AsignacionServiceImpl implements AsignacionService {
     public AsignacionResponse cambiarEstado(Long id, EstadoAsignacion nuevoEstado) {
         Asignacion asignacion = buscar(id);
         if (nuevoEstado == EstadoAsignacion.VEHICULO_RECIBIDO) {
-            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, "Para registrar la recepción use PATCH /api/v1/asignaciones/{id}/recepcion");
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, "Para registrar la recepción use PATCH /api/v2/asignaciones/{id}/recepcion");
         }
         if (!asignacion.getEstado().puedeCambiarA(nuevoEstado)) {
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT,
