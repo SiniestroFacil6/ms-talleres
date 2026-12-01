@@ -99,15 +99,13 @@ services:
   ms-denuncias:
     build: ../../ms-denuncias
     image: siniestrofacil/ms-denuncias:latest
+    # El HEALTHCHECK (GET /actuator/health) viene definido en su Dockerfile (imagen Alpine, sin bash)
     environment:
       <<: *db-env
       DB_HOST: mysql-denuncias
       JWT_SECRET: ${JWT_SECRET:-clave-secreta-de-prueba-para-desarrollo-2026}
     ports:
       - "8081:8081"
-    healthcheck:
-      <<: *http-healthcheck
-      test: ["CMD", "bash", "-c", "</dev/tcp/127.0.0.1/8081"]
     depends_on:
       mysql-denuncias:
         condition: service_healthy

@@ -135,14 +135,12 @@ services:
 
   ms-denuncias:
     image: ${REGISTRY:-127.0.0.1:5000}/ms-denuncias:${TAG:-latest}
+    # El HEALTHCHECK (GET /actuator/health) viene definido en su Dockerfile (imagen Alpine, sin bash)
     environment:
       <<: *microservicio-env
       DB_HOST: mysql-denuncias
       JWT_SECRET: ${JWT_SECRET:-clave-secreta-de-prueba-para-desarrollo-2026}
     secrets: *db-secret
-    healthcheck:
-      <<: *http-healthcheck
-      test: ["CMD", "bash", "-c", "</dev/tcp/127.0.0.1/8081"]
     networks: [backend]
     deploy:
       <<: *microservicio-deploy
