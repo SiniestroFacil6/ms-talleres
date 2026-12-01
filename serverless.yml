@@ -1,0 +1,95 @@
+# ============================================================
+# ms-talleres en AWS (Serverless Framework v3)
+#
+#  - Funcion "api": el microservicio Spring Boot completo detras de API Gateway (REST API).
+#    Todas las rutas son privadas: exigen el header x-api-key y pasan por un plan de uso
+#    con limite de peticiones (throttling) y cuota diaria.
+#  - Funcion "asignarTaller": FaaS consumidora de la cola SQS siniestrofacil-asignaciones-<stage>.
+#    Por cada denuncia registrada en ms-denuncias asigna automaticamente un taller disponible.
+#
+# La cola SQS, su DLQ y (opcionalmente) la base RDS las crea el pipeline ANTES de este despliegue
+# (infra/aws/provisionar-sqs.sh e infra/aws/provisionar-rds.sh).
+# Variables de entorno requeridas al desplegar: TALLERES_API_KEY (minimo 20 caracteres).
+# Opcionales (RDS): DB_URL, DB_DRIVER, DB_USERNAME, DB_PASSWORD.
+# ============================================================
+service: ms-talleres
+
+frameworkVersion: '3'
+
+provider:
+  name: aws
+  runtime: java21
+  region: us-east-1
+  stage: ${opt:stage, 'dev'}
+  memorySize: 3008
+  timeout: 29
+  logRetentionInDays: 7
+  # AWS Academy no permite crear roles IAM: todas las funciones usan el LabRole existente
+  iam:
+    role: arn:aws:iam::${aws:accountId}:role/LabRole
+  tags:
+    Proyecto: SiniestroFacil
+    Microservicio: ms-talleres
+  apiGateway:
+    # API key que deben enviar los clientes en el header x-api-key
+    apiKeys:
+      - name: siniestrofacil-talleres-${sls:stage}
+        value: ${env:TALLERES_API_KEY}
+    # Plan de uso: protege el backend de abusos y picos de trafico
+    usagePlan:
+      quota:
+        limit: 5000
+        period: DAY
+      throttle:
+        burstLimit: 20
+        rateLimit: 10
+
+package:
+  artifact: target/ms-talleres-0.0.1-SNAPSHOT-lambda.zip
+
+functions:
+  api:
+    handler: cl.duoc.siniestrofacil.ms_talleres.lambda.StreamLambdaHandler::handleRequest
+    description: ms-talleres (Spring Boot) expuesto por API Gateway
+    environment:
+      SPRING_PROFILES_ACTIVE: aws
+      SPRING_MAIN_LAZY_INITIALIZATION: "true"
+      JAVA_TOOL_OPTIONS: "-XX:+TieredCompilation -XX:TieredStopAtLevel=1"
+      # Base de datos: el pipeline exporta estas variables cuando provisiona Amazon RDS
+      # (infra/aws/provisionar-rds.sh). Sin ellas se usa H2 en memoria (modo demo).
+      DB_URL: ${env:DB_URL, 'jdbc:h2:mem:db_talleres;MODE=MySQL;DB_CLOSE_DELAY=-1'}
+      DB_DRIVER: ${env:DB_DRIVER, 'org.h2.Driver'}
+      DB_USERNAME: ${env:DB_USERNAME, 'sa'}
+      DB_PASSWORD: ${env:DB_PASSWORD, ''}
+    events:
+      - http:
+          path: /
+          method: any
+          private: true
+      - http:
+          path: /{proxy+}
+          method: any
+          private: true
+
+  asignarTaller:
+    handler: cl.duoc.siniestrofacil.ms_talleres.lambda.AsignacionSqsHandler::handleRequest
+    description: Consume DENUNCIA_REGISTRADA desde SQS y asigna un taller via la API de ms-talleres
+    memorySize: 512
+    timeout: 30
+    environment:
+      TALLERES_API_KEY: ${env:TALLERES_API_KEY}
+      TALLERES_API_URL:
+        Fn::Join:
+          - ''
+          - - 'https://'
+            - Ref: ApiGatewayRestApi
+            - '.execute-api.'
+            - Ref: AWS::Region
+            - '.amazonaws.com/'
+            - ${sls:stage}
+    events:
+      - sqs:
+          arn: arn:aws:sqs:${aws:region}:${aws:accountId}:siniestrofacil-asignaciones-${sls:stage}
+          batchSize: 5
+          maximumBatchingWindow: 2
+          functionResponseType: ReportBatchItemFailures

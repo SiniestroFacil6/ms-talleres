@@ -24,6 +24,14 @@ public class Asignacion {
     @Column(name = "folio_denuncia", nullable = false, length = 20)
     private String folioDenuncia;
 
+    /**
+     * Copia del folio mientras la asignacion no este CANCELADA (en ese caso queda en null).
+     * La restriccion UNIQUE impide que la misma denuncia tenga dos asignaciones vigentes,
+     * incluso si llegan dos peticiones al mismo tiempo (por ejemplo, un mensaje SQS duplicado).
+     */
+    @Column(name = "folio_activo", unique = true, length = 20)
+    private String folioActivo;
+
     @Column(name = "patente_vehiculo", nullable = false, length = 6)
     private String patenteVehiculo;
 
@@ -56,8 +64,8 @@ public class Asignacion {
         this.patenteVehiculo = patenteVehiculo;
         this.descripcionDanos = descripcionDanos;
         this.fechaAsignacion = fechaAsignacion;
-        this.estado = estado;
         this.taller = taller;
+        setEstado(estado);
     }
 
     public Long getId() {
@@ -74,6 +82,11 @@ public class Asignacion {
 
     public void setFolioDenuncia(String folioDenuncia) {
         this.folioDenuncia = folioDenuncia;
+        actualizarFolioActivo();
+    }
+
+    public String getFolioActivo() {
+        return folioActivo;
     }
 
     public String getPatenteVehiculo() {
@@ -122,6 +135,11 @@ public class Asignacion {
 
     public void setEstado(EstadoAsignacion estado) {
         this.estado = estado;
+        actualizarFolioActivo();
+    }
+
+    private void actualizarFolioActivo() {
+        this.folioActivo = estado == EstadoAsignacion.CANCELADA ? null : folioDenuncia;
     }
 
     public Taller getTaller() {
