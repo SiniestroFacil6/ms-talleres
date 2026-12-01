@@ -6,7 +6,7 @@
 # Uso: bash scripts/06-prueba-carga.sh [url] [peticiones] [concurrencia]
 set -euo pipefail
 
-URL="${1:-http://localhost:8000/api/v1/talleres}"
+URL="${1:-http://localhost:8000/api/v2/talleres}"
 TOTAL="${2:-300}"
 CONCURRENCIA="${3:-20}"
 

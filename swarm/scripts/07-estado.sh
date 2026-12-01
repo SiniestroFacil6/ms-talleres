@@ -17,5 +17,5 @@ docker ps --filter label=com.docker.stack.namespace=siniestrofacil \
   --format 'table {{.Names}}\t{{.Status}}'
 echo
 echo "================ API Gateway ================"
-curl -s -o /dev/null -w 'GET /api/v1/talleres via gateway -> HTTP %{http_code}\n' \
-  http://localhost:8000/api/v1/talleres || echo "El gateway no responde en el puerto 8000"
+curl -s -o /dev/null -w 'GET /api/v2/talleres via gateway -> HTTP %{http_code}\n' \
+  http://localhost:8000/api/v2/talleres || echo "El gateway no responde en el puerto 8000"
