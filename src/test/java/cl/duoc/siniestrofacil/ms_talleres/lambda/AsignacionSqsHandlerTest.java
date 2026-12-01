@@ -21,6 +21,7 @@ import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -152,6 +153,130 @@ class AsignacionSqsHandlerTest {
         assertThat(respuesta.getBatchItemFailures())
                 .extracting(SQSBatchResponse.BatchItemFailure::getItemIdentifier)
                 .containsExactly("m2");
+    }
+
+    // ---------------- Notificacion del resultado a ms-denuncias ----------------
+
+    private static final String RECHAZO_POLIZA = """
+            {"status":422,"error":"Unprocessable Content",
+             "mensaje":"El vehículo ABCD12 no tiene póliza vigente: El vehículo no tiene pólizas registradas"}""";
+    private static final String SIN_CUPO = """
+            {"status":422,"error":"Unprocessable Content","mensaje":"No hay talleres disponibles con cupo"}""";
+
+    private AsignacionSqsHandler handlerConDenuncias() {
+        return new AsignacionSqsHandler("https://api.ejemplo.com/dev/", "clave-de-prueba",
+                "https://denuncias.ejemplo.com/dev/", "clave-denuncias", httpClient);
+    }
+
+    @Test
+    void asignacionCreada_marcaLaDenunciaComoAsignadaConLaApiKeyDeDenuncias() throws Exception {
+        responderEnOrden(respuesta(201, "{}"), respuesta(200, "{}"));
+
+        SQSBatchResponse respuesta = handlerConDenuncias().handleRequest(evento(mensaje("m1", MENSAJE_VALIDO)), null);
+
+        assertThat(respuesta.getBatchItemFailures()).isEmpty();
+        List<HttpRequest> peticiones = peticionesEnviadas(2);
+        HttpRequest put = peticiones.get(1);
+        assertThat(put.method()).isEqualTo("PUT");
+        assertThat(put.uri().toString())
+                .isEqualTo("https://denuncias.ejemplo.com/dev/api/v2/denuncias/folio/A1B2C3D4/estado?nuevoEstado=ASIGNADA");
+        assertThat(put.headers().firstValue("x-api-key")).contains("clave-denuncias");
+    }
+
+    @Test
+    void denunciaYaAsignada_tambienLaMarcaComoAsignada() throws Exception {
+        responderEnOrden(respuesta(409, "{}"), respuesta(200, "{}"));
+
+        SQSBatchResponse respuesta = handlerConDenuncias().handleRequest(evento(mensaje("m1", MENSAJE_VALIDO)), null);
+
+        assertThat(respuesta.getBatchItemFailures()).isEmpty();
+        assertThat(peticionesEnviadas(2).get(1).uri().toString()).endsWith("nuevoEstado=ASIGNADA");
+    }
+
+    @Test
+    void sinPolizaVigente_marcaLaDenunciaComoRechazada_yNoVaALaDlq() throws Exception {
+        responderEnOrden(respuesta(422, RECHAZO_POLIZA), respuesta(200, "{}"));
+
+        SQSBatchResponse respuesta = handlerConDenuncias().handleRequest(evento(mensaje("m1", MENSAJE_VALIDO)), null);
+
+        assertThat(respuesta.getBatchItemFailures()).isEmpty();
+        assertThat(peticionesEnviadas(2).get(1).uri().toString()).endsWith("nuevoEstado=RECHAZADA");
+    }
+
+    @Test
+    void sinCupo_esFallido_yNoNotificaADenuncias() throws Exception {
+        responderEnOrden(respuesta(422, SIN_CUPO));
+
+        SQSBatchResponse respuesta = handlerConDenuncias().handleRequest(evento(mensaje("m1", MENSAJE_VALIDO)), null);
+
+        assertThat(respuesta.getBatchItemFailures()).hasSize(1);
+        peticionesEnviadas(1);
+    }
+
+    @Test
+    void polizasNoDisponible_esFallido_yNoNotificaADenuncias() throws Exception {
+        responderEnOrden(respuesta(503, "{\"mensaje\":\"No se pudo verificar la vigencia de la poliza\"}"));
+
+        SQSBatchResponse respuesta = handlerConDenuncias().handleRequest(evento(mensaje("m1", MENSAJE_VALIDO)), null);
+
+        assertThat(respuesta.getBatchItemFailures()).hasSize(1);
+        peticionesEnviadas(1);
+    }
+
+    @Test
+    void denunciasFalla_elMensajeSeReintenta() throws Exception {
+        responderEnOrden(respuesta(201, "{}"), respuesta(500, "{}"));
+
+        SQSBatchResponse respuesta = handlerConDenuncias().handleRequest(evento(mensaje("m1", MENSAJE_VALIDO)), null);
+
+        assertThat(respuesta.getBatchItemFailures()).hasSize(1);
+    }
+
+    @Test
+    void denunciasSinConexion_elMensajeSeReintenta() throws Exception {
+        doReturn(respuesta(201, "{}")).doThrow(new IOException("timeout")).when(httpClient).send(any(), any());
+
+        SQSBatchResponse respuesta = handlerConDenuncias().handleRequest(evento(mensaje("m1", MENSAJE_VALIDO)), null);
+
+        assertThat(respuesta.getBatchItemFailures()).hasSize(1);
+    }
+
+    @Test
+    void denunciaInexistenteEnDenuncias_seDaPorProcesada() throws Exception {
+        // Reintentar no lo resolveria (por ejemplo, mensajes de prueba del pipeline con folios inventados)
+        responderEnOrden(respuesta(201, "{}"), respuesta(404, "{}"));
+
+        SQSBatchResponse respuesta = handlerConDenuncias().handleRequest(evento(mensaje("m1", MENSAJE_VALIDO)), null);
+
+        assertThat(respuesta.getBatchItemFailures()).isEmpty();
+    }
+
+    @Test
+    void sinDenunciasConfigurado_asignaSinNotificar() throws Exception {
+        responderEnOrden(respuesta(201, "{}"));
+
+        SQSBatchResponse respuesta = handler.handleRequest(evento(mensaje("m1", MENSAJE_VALIDO)), null);
+
+        assertThat(respuesta.getBatchItemFailures()).isEmpty();
+        peticionesEnviadas(1);
+    }
+
+    private List<HttpRequest> peticionesEnviadas(int cantidad) throws Exception {
+        ArgumentCaptor<HttpRequest> captor = ArgumentCaptor.forClass(HttpRequest.class);
+        verify(httpClient, times(cantidad)).send(captor.capture(), any());
+        return captor.getAllValues();
+    }
+
+    private void responderEnOrden(HttpResponse<?> primera, HttpResponse<?>... siguientes) throws Exception {
+        doReturn(primera, (Object[]) siguientes).when(httpClient).send(any(), any());
+    }
+
+    private static HttpResponse<String> respuesta(int status, String cuerpo) {
+        @SuppressWarnings("unchecked")
+        HttpResponse<String> respuesta = mock(HttpResponse.class);
+        when(respuesta.statusCode()).thenReturn(status);
+        when(respuesta.body()).thenReturn(cuerpo);
+        return respuesta;
     }
 
     /** Lee el cuerpo que el handler envio en la peticion HTTP. */
