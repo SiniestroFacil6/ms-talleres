@@ -10,8 +10,11 @@ Java 21 · Spring Boot 4 (Web MVC, Data JPA, Validation, Actuator) · MySQL 8 (A
 
 ```
                   x-api-key + plan de uso (throttling)
- Cliente ──HTTPS──► API Gateway ──► Lambda "api"  (ms-talleres Spring Boot) ──► Amazon RDS MySQL
-                                        ▲                                       (db_talleres)
+ Cliente ──HTTPS──► API Gateway ──► Lambda "api" (ms-talleres) ──► Amazon RDS MySQL (db_talleres)
+                                        ▲              │
+                                        │              │ 1. ¿póliza vigente?  GET /api/v2/polizas/vigencia
+                                        │              └──► API Gateway ms-polizas ──► Lambda ms-polizas
+                                        │                   (x-api-key de ms-polizas)
                                         │ POST /api/v2/asignaciones
                                         │
  ms-denuncias ──► SQS siniestrofacil-asignaciones-dev ──► Lambda "asignarTaller" (FaaS)
@@ -22,8 +25,11 @@ Java 21 · Spring Boot 4 (Web MVC, Data JPA, Validation, Actuator) · MySQL 8 (A
 
 1. Cuando un asegurado registra una denuncia, **ms-denuncias** la guarda y publica un mensaje `DENUNCIA_REGISTRADA` en la cola SQS. Responde al cliente de inmediato, sin esperar a que se asigne un taller.
 2. SQS invoca la Lambda **`asignarTaller`** con lotes de hasta 5 mensajes.
-3. La Lambda llama a ms-talleres a través de **API Gateway** (con API key) para asignar automáticamente el taller disponible con más cupos.
-4. Si no hay talleres con cupo, si ms-talleres falla o si el mensaje viene con datos inválidos, el mensaje vuelve a la cola y se reintenta. Después de 3 recepciones pasa a la **DLQ**, así que ninguna denuncia se pierde en silencio. Si la denuncia llega sin descripción, la Lambda usa un texto por defecto.
+3. La Lambda llama a ms-talleres a través de **API Gateway** (con API key). Antes de asignar, ms-talleres **consulta a ms-polizas** si el vehículo tiene **póliza vigente**:
+   - Si está vigente, asigna automáticamente el taller disponible con más cupos.
+   - Si no tiene póliza vigente (sin póliza, vencida o suspendida), responde **422** con el motivo que entrega ms-polizas y **no asigna taller**.
+   - Si ms-polizas no responde, responde **503**: la asignación no se hace sin verificar y el mensaje se reintenta.
+4. Si el vehículo no tiene póliza vigente, si no hay talleres con cupo, si ms-talleres o ms-polizas fallan o si el mensaje viene con datos inválidos, el mensaje vuelve a la cola y se reintenta. Después de 3 recepciones pasa a la **DLQ**, así que ninguna denuncia se pierde en silencio. Si la denuncia llega sin descripción, la Lambda usa un texto por defecto.
 5. ms-talleres impide que una denuncia tenga dos asignaciones vigentes, con una restricción `UNIQUE` en la base de datos. Como SQS entrega cada mensaje *al menos una vez*, un mensaje duplicado termina en `409 Conflict` y se da por procesado.
 
 **Requerimiento que resuelve la cola:** la asignación de taller es asíncrona y tolerante a fallos. Un peak de denuncias, por ejemplo después de un temporal, no bloquea al asegurado ni se pierde: la cola absorbe la carga y la Lambda escala según la cantidad de mensajes.
@@ -104,7 +110,8 @@ Para levantar el **sistema completo** (4 microservicios, 4 bases de datos y el A
 
 Incluye pruebas de:
 
-- Servicios (Mockito), incluida la asignación duplicada por carrera, que responde 409.
+- Servicios (Mockito), incluida la asignación duplicada por carrera, que responde 409, y la regla de póliza vigente: sin póliza → 422 sin asignar; ms-polizas caído → 503.
+- Cliente de ms-polizas (`PolizasClient`): URL y API key, respuesta vigente / no vigente, y 503 ante errores HTTP, sin conexión o respuesta ilegible.
 - Controlador (MockMvc).
 - Repositorio (H2), incluida la restricción `UNIQUE` del folio vigente.
 - La función serverless `AsignacionSqsHandler`: lote OK, reintento ante 5xx/422 o error de red, mensajes inválidos que terminan en la DLQ, descripción por defecto y respuesta parcial por lote.
@@ -118,7 +125,7 @@ Archivo: `.github/workflows/ci-cd.yml`
 | 1. Integración continua | PR a `develop`/`main` y push a `main` | `mvn test`, `mvn package -Plambda` (.jar + .zip para Lambda), lint del Dockerfile (hadolint), `docker build`, escaneo de vulnerabilidades (Trivy) y, en `main`, publica la imagen en `ghcr.io/siniestrofacil6/ms-talleres:<sha>` |
 | 2. Provisión cloud | push a `main` o ejecución manual | `provisionar-sqs.sh`: cola SQS + DLQ (visibilidad, retención, redrive). `provisionar-rds.sh`: base MySQL en Amazon RDS (la crea o la inicia si AWS Academy la detuvo) |
 | 3. Despliegue continuo | después de la etapa 2 | `serverless deploy`: Lambdas, API Gateway, API key, plan de uso, disparador SQS y conexión a RDS |
-| 4. Verificación | después de la etapa 3 | Sin API key → **403**; con API key → **200**; mensaje de prueba en SQS → asignación creada; ráfaga de 100 peticiones contra API Gateway (200 / 429) |
+| 4. Verificación | después de la etapa 3 | Sin API key → **403**; con API key → **200**; mensaje de prueba en SQS → asignación creada (patente con póliza vigente); patente sin póliza → **422** sin asignar; ráfaga de 100 peticiones contra API Gateway (200 / 429) |
 
 El perfil Maven `lambda` solo se usa en el pipeline. Así, el build normal y el `docker build` no generan el `.zip` de Lambda.
 
@@ -132,6 +139,8 @@ En **Settings → Secrets and variables → Actions → Repository secrets**. Ti
 | `AWS_SECRET_ACCESS_KEY` | ídem |
 | `AWS_SESSION_TOKEN` | ídem. **Vence con cada sesión del laboratorio**: hay que actualizarlo antes de desplegar |
 | `TALLERES_API_KEY` | Texto libre de **al menos 20 caracteres**. Es la API key del API Gateway |
+| `POLIZAS_API_URL` | URL del API Gateway de **ms-polizas**, por ejemplo `https://<id>.execute-api.us-east-1.amazonaws.com/dev` (aparece en el resumen del pipeline de ms-polizas) |
+| `POLIZAS_API_KEY` | API key del API Gateway de ms-polizas: el **mismo valor** del secret `POLIZAS_API_KEY` de ese repo |
 | `TALLERES_DB_PASSWORD` | *Opcional*: clave de la base RDS, de **al menos 8 caracteres**, sin `/`, `@`, `"` ni espacios. Si no existe, la Lambda usa H2 en memoria (modo demo) |
 
 Después de renovar las credenciales, se puede volver a desplegar sin hacer commit: **Actions → Pipeline CI/CD → Run workflow**.
@@ -182,7 +191,7 @@ En ambos casos se cargan 3 talleres de ejemplo cuando la base está vacía.
 | ms-usuarios | 8082 | Registro y login. Emite el JWT (`JWT_SECRET`) |
 | ms-denuncias | 8081 | Registra la denuncia y valida el JWT. **Productor** del mensaje `DENUNCIA_REGISTRADA` en SQS |
 | ms-talleres | 8083 | Talleres y asignaciones. Su Lambda `asignarTaller` es el **consumidor** de la cola |
-| ms-polizas | 8084 | Pólizas, asegurados y vigencia. Tiene su propio pipeline y se despliega como Lambda + API Gateway (`ms-polizas-dev`) |
+| ms-polizas | 8084 | Pólizas, asegurados y vigencia. Tiene su propio pipeline y se despliega como Lambda + API Gateway (`ms-polizas-dev`). **ms-talleres lo consulta antes de asignar un taller** (`GET /api/v2/polizas/vigencia`): en Swarm por la red interna (`http://ms-polizas:8084`) y en AWS por su API Gateway con API key |
 
 **Contrato del mensaje** que ms-denuncias debe publicar en `siniestrofacil-asignaciones-<stage>`:
 

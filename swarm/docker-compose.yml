@@ -118,6 +118,8 @@ services:
     environment:
       <<: *db-env
       DB_HOST: mysql-talleres
+      # Antes de asignar un taller se verifica la poliza vigente en ms-polizas (red interna)
+      POLIZAS_API_URL: http://ms-polizas:8084
     ports:
       - "8083:8083"
     depends_on:

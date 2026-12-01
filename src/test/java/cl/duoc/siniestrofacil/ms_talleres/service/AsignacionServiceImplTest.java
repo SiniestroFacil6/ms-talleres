@@ -1,5 +1,7 @@
 package cl.duoc.siniestrofacil.ms_talleres.service;
 
+import cl.duoc.siniestrofacil.ms_talleres.cliente.PolizasClient;
+import cl.duoc.siniestrofacil.ms_talleres.cliente.VigenciaPoliza;
 import cl.duoc.siniestrofacil.ms_talleres.dto.AsignacionRequest;
 import cl.duoc.siniestrofacil.ms_talleres.dto.AsignacionResponse;
 import cl.duoc.siniestrofacil.ms_talleres.model.Asignacion;
@@ -23,6 +25,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -36,11 +39,17 @@ class AsignacionServiceImplTest {
     @Mock
     private TallerRepository tallerRepository;
 
+    @Mock
+    private PolizasClient polizasClient;
+
     private AsignacionServiceImpl asignacionService;
 
     @BeforeEach
     void setUp() {
-        asignacionService = new AsignacionServiceImpl(asignacionRepository, tallerRepository, new TallerMapper());
+        asignacionService = new AsignacionServiceImpl(asignacionRepository, tallerRepository, new TallerMapper(), polizasClient);
+        // Por defecto el vehiculo tiene poliza vigente; los tests de la regla de poliza lo sobreescriben
+        lenient().when(polizasClient.consultarVigencia("ABCD12"))
+                .thenReturn(new VigenciaPoliza(true, null, "POL-0001"));
     }
 
     @Test
@@ -101,6 +110,53 @@ class AsignacionServiceImplTest {
         assertThatThrownBy(() -> asignacionService.asignar(request(null, null)))
                 .isInstanceOf(ResponseStatusException.class)
                 .hasFieldOrPropertyWithValue("statusCode", HttpStatus.CONFLICT);
+    }
+
+    @Test
+    void asignar_denunciaYaAsignada_noConsultaPolizas() {
+        when(asignacionRepository.existsByFolioDenunciaAndEstadoNot("A1B2C3D4", EstadoAsignacion.CANCELADA))
+                .thenReturn(true);
+
+        assertThatThrownBy(() -> asignacionService.asignar(request(null, null)))
+                .isInstanceOf(ResponseStatusException.class);
+        verify(polizasClient, never()).consultarVigencia(any());
+    }
+
+    @Test
+    void asignar_sinPolizaVigente_lanza422ConElMotivoYNoAsigna() {
+        when(polizasClient.consultarVigencia("ABCD12"))
+                .thenReturn(new VigenciaPoliza(false, "La póliza POL-0001 no cubre la fecha consultada", "POL-0001"));
+
+        assertThatThrownBy(() -> asignacionService.asignar(request(null, null)))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasFieldOrPropertyWithValue("statusCode", HttpStatus.UNPROCESSABLE_CONTENT)
+                .hasMessageContaining("ABCD12")
+                .hasMessageContaining("no cubre la fecha consultada");
+        verify(tallerRepository, never()).findByDisponibleTrue();
+        verify(asignacionRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void asignar_vehiculoSinPolizas_lanza422() {
+        when(polizasClient.consultarVigencia("ABCD12"))
+                .thenReturn(new VigenciaPoliza(false, "El vehículo no tiene pólizas registradas", null));
+
+        assertThatThrownBy(() -> asignacionService.asignar(request(null, null)))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasFieldOrPropertyWithValue("statusCode", HttpStatus.UNPROCESSABLE_CONTENT)
+                .hasMessageContaining("no tiene pólizas registradas");
+        verify(asignacionRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void asignar_polizasNoDisponible_propaga503YNoAsigna() {
+        when(polizasClient.consultarVigencia("ABCD12"))
+                .thenThrow(new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "No se pudo verificar la vigencia"));
+
+        assertThatThrownBy(() -> asignacionService.asignar(request(null, null)))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasFieldOrPropertyWithValue("statusCode", HttpStatus.SERVICE_UNAVAILABLE);
+        verify(asignacionRepository, never()).saveAndFlush(any());
     }
 
     @Test

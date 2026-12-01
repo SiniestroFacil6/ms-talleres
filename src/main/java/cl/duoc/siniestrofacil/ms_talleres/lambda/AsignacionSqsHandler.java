@@ -23,12 +23,14 @@ import java.util.Map;
  * Flujo: ms-denuncias registra una denuncia y publica un mensaje DENUNCIA_REGISTRADA en la cola.
  * SQS invoca esta funcion con un lote de mensajes; por cada uno se llama a la API de ms-talleres
  * (POST /api/v2/asignaciones, a traves de API Gateway con API key) para asignar automaticamente
- * un taller disponible.
+ * un taller disponible. Antes de asignar, ms-talleres verifica en ms-polizas que el vehiculo tenga
+ * poliza vigente.
  * <p>
  * Manejo de errores (respuesta parcial por lote, ReportBatchItemFailures):
  * <ul>
  *   <li>201 Created / 409 Conflict (ya asignada): el mensaje se da por procesado y se borra de la cola.</li>
- *   <li>Cualquier otro resultado (422 sin talleres con cupo, 429 throttling, 5xx, error de red,
+ *   <li>Cualquier otro resultado (422 sin talleres con cupo o sin poliza vigente, 429 throttling,
+ *       5xx o 503 si ms-polizas no responde, error de red,
  *       JSON invalido o datos rechazados con 400) se reporta como fallido: el mensaje vuelve a la cola
  *       y, tras 3 recepciones, SQS lo mueve a la cola de mensajes fallidos (DLQ). Asi ninguna denuncia
  *       se pierde en silencio: queda en la DLQ para revisarla o reprocesarla.</li>

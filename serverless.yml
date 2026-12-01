@@ -5,11 +5,13 @@
 #    Todas las rutas son privadas: exigen el header x-api-key y pasan por un plan de uso
 #    con limite de peticiones (throttling) y cuota diaria.
 #  - Funcion "asignarTaller": FaaS consumidora de la cola SQS siniestrofacil-asignaciones-<stage>.
-#    Por cada denuncia registrada en ms-denuncias asigna automaticamente un taller disponible.
+#    Por cada denuncia registrada en ms-denuncias asigna automaticamente un taller disponible,
+#    siempre que ms-polizas confirme que el vehiculo tiene poliza vigente.
 #
 # La cola SQS, su DLQ y (opcionalmente) la base RDS las crea el pipeline ANTES de este despliegue
 # (infra/aws/provisionar-sqs.sh e infra/aws/provisionar-rds.sh).
-# Variables de entorno requeridas al desplegar: TALLERES_API_KEY (minimo 20 caracteres).
+# Variables de entorno requeridas al desplegar: TALLERES_API_KEY (minimo 20 caracteres),
+# POLIZAS_API_URL y POLIZAS_API_KEY (API Gateway de ms-polizas, para verificar la vigencia).
 # Opcionales (RDS): DB_URL, DB_DRIVER, DB_USERNAME, DB_PASSWORD.
 # ============================================================
 service: ms-talleres
@@ -61,6 +63,9 @@ functions:
       DB_DRIVER: ${env:DB_DRIVER, 'org.h2.Driver'}
       DB_USERNAME: ${env:DB_USERNAME, 'sa'}
       DB_PASSWORD: ${env:DB_PASSWORD, ''}
+      # ms-polizas (su API Gateway): antes de asignar un taller se verifica la poliza vigente
+      POLIZAS_API_URL: ${env:POLIZAS_API_URL}
+      POLIZAS_API_KEY: ${env:POLIZAS_API_KEY}
     events:
       - http:
           path: /
