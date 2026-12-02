@@ -131,7 +131,7 @@ Archivo: `.github/workflows/ci-cd.yml`
 |---|---|---|
 | 1. Integración continua | PR a `develop`/`main` y push a `main` | `mvn test`, `mvn package -Plambda` (.jar + .zip para Lambda), lint del Dockerfile (hadolint), `docker build`, escaneo de vulnerabilidades (Trivy) y, en `main`, publica la imagen en `ghcr.io/siniestrofacil6/ms-talleres:<sha>` |
 | 2. Provisión cloud | push a `main` o ejecución manual | `provisionar-sqs.sh`: cola SQS + DLQ (visibilidad, retención, redrive). `provisionar-rds.sh`: base MySQL en Amazon RDS (la crea o la inicia si AWS Academy la detuvo) |
-| 3. Despliegue continuo | después de la etapa 2 | `serverless deploy`: Lambdas, API Gateway, API key, plan de uso, disparador SQS y conexión a RDS |
+| 3. Despliegue continuo | después de la etapa 2 | `serverless deploy`: Lambdas, API Gateway, API key, plan de uso, disparador SQS y conexión a RDS. Luego habilita el disparador SQS si AWS Academy lo dejó deshabilitado |
 | 4. Verificación | después de la etapa 3 | Sin API key → **403**; con API key → **200**; mensaje de prueba en SQS → asignación creada (patente con póliza vigente); patente sin póliza → **422** sin asignar; ráfaga de 100 peticiones contra API Gateway (200 / 429) |
 
 El perfil Maven `lambda` solo se usa en el pipeline. Así, el build normal y el `docker build` no generan el `.zip` de Lambda.
@@ -153,6 +153,13 @@ En **Settings → Secrets and variables → Actions → Repository secrets**. Ti
 | `TALLERES_DB_PASSWORD` | *Opcional*: clave de la base RDS, de **al menos 8 caracteres**, sin `/`, `@`, `"` ni espacios. Si no existe, la Lambda usa H2 en memoria (modo demo) |
 
 Después de renovar las credenciales, se puede volver a desplegar sin hacer commit: **Actions → Pipeline CI/CD → Run workflow**.
+
+> **AWS Academy deshabilita el disparador SQS** de `asignarTaller` al cerrar cada sesión del laboratorio, y `serverless deploy` no lo vuelve a habilitar. Por eso la etapa 3 incluye el paso *"Habilitar el disparador SQS de asignarTaller"*. Si en una sesión nueva los mensajes quedan esperando en la cola sin ejecutar el pipeline, se habilita a mano desde AWS CloudShell:
+>
+> ```bash
+> UUID=$(aws lambda list-event-source-mappings --function-name ms-talleres-dev-asignarTaller --query 'EventSourceMappings[0].UUID' --output text)
+> aws lambda update-event-source-mapping --uuid "$UUID" --enabled --query State --output text
+> ```
 
 ## Probar en la nube
 

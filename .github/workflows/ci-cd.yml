@@ -225,6 +225,32 @@ jobs:
           DENUNCIAS_API_KEY: ${{ secrets.DENUNCIAS_API_KEY }}
         run: npx --yes serverless@3.38.0 deploy --stage "$STAGE" --verbose
 
+      - name: Habilitar el disparador SQS de asignarTaller
+        run: |
+          # AWS Academy deshabilita los disparadores (event source mappings) de Lambda al cerrar la sesion
+          # del laboratorio, y serverless deploy no los vuelve a habilitar si la plantilla no cambio.
+          # Sin este paso los mensajes quedan esperando en la cola y nadie asigna talleres.
+          FUNCION="ms-talleres-$STAGE-asignarTaller"
+          UUID=$(aws lambda list-event-source-mappings --function-name "$FUNCION" \
+            --query 'EventSourceMappings[0].UUID' --output text)
+          if [ -z "$UUID" ] || [ "$UUID" = "None" ]; then
+            echo "::error::No se encontro el disparador SQS de $FUNCION"
+            exit 1
+          fi
+          ESTADO=$(aws lambda get-event-source-mapping --uuid "$UUID" --query State --output text)
+          echo "Estado actual del disparador: $ESTADO"
+          if [ "$ESTADO" != "Enabled" ]; then
+            aws lambda update-event-source-mapping --uuid "$UUID" --enabled > /dev/null
+            for intento in $(seq 1 12); do
+              sleep 5
+              ESTADO=$(aws lambda get-event-source-mapping --uuid "$UUID" --query State --output text)
+              echo "Intento $intento -> $ESTADO"
+              if [ "$ESTADO" = "Enabled" ]; then break; fi
+            done
+          fi
+          test "$ESTADO" = "Enabled"
+          echo "### Disparador SQS de asignarTaller: Enabled" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Obtener URL del API Gateway
         id: endpoint
         run: |
