@@ -124,6 +124,9 @@ services:
       DB_HOST: mysql-usuarios
       JWT_SECRET: ${JWT_SECRET:-clave-secreta-de-prueba-para-desarrollo-2026}
       SPRING_SQL_INIT_MODE: always
+      # Sin esto, spring-cloud-function-serverless-web 5.0.4 (incluida para Lambda) reemplaza a Tomcat
+      # por un servidor sin puerto y el contenedor termina al arrancar (ver docker-compose.yml)
+      SPRING_AUTOCONFIGURE_EXCLUDE: org.springframework.cloud.function.serverless.web.ServerlessAutoConfiguration
     secrets: *db-secret
     healthcheck:
       <<: *http-healthcheck
